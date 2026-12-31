@@ -239,6 +239,16 @@ impl EditorWrapper {
 	}
 
 	#[cfg(feature = "northstar")]
+	#[wasm_bindgen(js_name = northstarRedraw)]
+	pub fn northstar_redraw(&self) {
+		// A resumed WebKit surface can be empty even when the viewport size and
+		// graph hash are unchanged. Re-evaluate the live document, including
+		// uncommitted edits, without replaying input or starting a second frame loop.
+		self.dispatch(PortfolioMessage::SubmitActiveGraphRender);
+		wasm_bindgen_futures::spawn_local(run_node_runtime(true));
+	}
+
+	#[cfg(feature = "northstar")]
 	#[wasm_bindgen(js_name = northstarSave)]
 	pub fn northstar_save(&self, save_as: bool) {
 		self.dispatch(if save_as { DocumentMessage::SaveDocumentAs } else { DocumentMessage::SaveDocument });

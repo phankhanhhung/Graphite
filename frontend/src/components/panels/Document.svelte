@@ -210,6 +210,7 @@
 			// If it's already mounted in the viewport, skip the DOM replacement since it's already showing the rendered content.
 			// We check `canvas.isConnected` to ensure it's in the live DOM, not a detached tree from a destroyed component.
 			const isViewport = placeholder.hasAttribute("data-is-viewport");
+			if (isViewport) canvas.dataset.viewportCanvas = "";
 			if (isViewport && canvas.isConnected && canvas.parentElement?.closest("[data-viewport]")) return;
 
 			// Set CSS size to logical resolution (for correct display size)
@@ -375,12 +376,19 @@
 		subscriptions.subscribeFrontendMessage("UpdateDocumentArtwork", async (data) => {
 			await tick();
 
+			await updateDocumentArtwork(data.svg);
+			if (import.meta.env.MODE === "northstar") {
+				const frame = window.frameElement;
+				if (firstArtworkReceived && !frame?.hasAttribute("data-awaiting-artwork")) return;
+				const canvas = viewport?.querySelector<HTMLCanvasElement>("[data-viewport-canvas]");
+				if (!canvas?.isConnected || !canvas.width || !canvas.height || window.document.hidden) return;
+				frame?.dispatchEvent(new Event("graphite-artwork"));
+			}
+
 			if (!firstArtworkReceived) {
 				firstArtworkReceived = true;
 				markFirstArtworkReceived();
 			}
-
-			updateDocumentArtwork(data.svg);
 		});
 		subscriptions.subscribeFrontendMessage("UpdateEyedropperSamplingState", async (data) => {
 			await tick();

@@ -28,6 +28,7 @@ Use an unpacked NorthStar test shell with a built Home. The optional Drive repo 
 - An outstanding sync is shown separately from a confirmed Drive write. Keep the tab open until saving finishes. The private disk stays in the current browser.
 - On an in-app switch to another Home app, the integration attempts to keep edited drawings on that account's local disk through `disk.held`. The Drafts button restores a separate copy. Closing the browser, a crash or unavailable local storage may prevent recovery. Save explicitly before leaving.
 - The engine uses WebGL 2. Its working set stays in memory. The embedded build omits the upstream service worker and shared browser session restoration.
+- On opening, the shell waits for a mounted viewport canvas before enabling editing. Hiding the page or collapsing the frame pauses the opening timeout. On return, the editor renders its live graph again without reopening the file or committing changes. Test a switch away during Drive open and after an unsaved edit, then return at the same window size and check the artwork, layer contents and revision.
 - Home blocks external font requests. This build serves the default Lato family (five weights, upright and italic) from the same version as the editor. It does not replace other font families in imported designs.
 
 Publish the remote version and register its manifest with the gateway before enabling it. Existing Drive access and restrictions apply.

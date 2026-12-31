@@ -27,7 +27,29 @@ export async function walk({ page, shell }) {
     const frame = await (await locator.elementHandle()).contentFrame()
     await frame.locator('[data-viewport]').first().waitFor({ timeout: 30000 })
     await frame.locator('.loading-overlay.show').first().waitFor({ state: 'hidden', timeout: 12000 })
+    await frame.locator('[data-viewport-canvas]').first().waitFor({ state: 'attached', timeout: 12000 })
+    await shell.in('[role="status"]:not([data-state="loading"])').waitFor({ timeout: 12000 })
     return frame
+  }
+  async function resumeCanvas() {
+    // A hidden surface may lose its drawing buffer without a change in geometry.
+    return shell.in('iframe[title="Graphite"]').evaluate(async iframe => {
+      const canvas = () => iframe.contentDocument.querySelector('[data-viewport-canvas]')
+      const original = canvas()
+      if (!original?.width || !original.height) return false
+      const restored = new Promise(resolve => {
+        const timeout = setTimeout(() => resolve(false), 8000)
+        iframe.addEventListener('graphite-artwork', () => {
+          clearTimeout(timeout)
+          resolve(canvas() === original && original.width > 0 && original.height > 0)
+        }, { once: true })
+      })
+      original.width = original.width
+      iframe.style.display = 'none'
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))
+      iframe.style.removeProperty('display')
+      return restored
+    })
   }
   const count = frame => frame.locator('[data-layer]').count()
   async function draw(frame, offset = 0) {
@@ -163,6 +185,9 @@ export async function walk({ page, shell }) {
   await page.keyboard.press('Escape')
   const textValue = async f => f.locator('.inspector textarea').evaluateAll(inputs => inputs.map(input => input.value))
   check('Vietnamese text entered in English mode', await until(async () => (await textValue(frame)).includes(sample)))
+  check('restoring the viewport preserves unsaved text and does not write to Drive',
+    await resumeCanvas() && await status('edited').isVisible() && (await textValue(frame)).includes(sample)
+    && drive.files().find(f => f.id === file.id)?.revisions === 1)
   check('the text toolbar leaves the graph switch visible', await frame.locator('.document .control-bar').first()
     .evaluate(bar => bar.scrollWidth <= bar.clientWidth + 1 && bar.scrollHeight <= bar.clientHeight + 1))
   check('the local font resolved', await until(async () => await frame.getByText('Lato', { exact: true }).count() > 0 &&

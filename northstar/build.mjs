@@ -19,7 +19,7 @@ if (!process.argv.includes('--frontend-only') && process.env.NORTHSTAR_FRONTEND_
     resolve(target, 'wasm32-unknown-unknown/release/graphite_wasm_wrapper.wasm'), '--no-demangle'])
   run('cargo', ['run', '--locked', '-p', 'third-party-licenses'])
 }
-if (!read(wasm + '.d.ts').includes('northstarSnapshot(')) throw Error('Build WASM with the northstar feature first')
+if (!read(wasm + '.d.ts').includes('northstarRedraw(')) throw Error('Build WASM with the northstar feature first')
 
 const out = resolve('dist-remote')
 rmSync(out, { recursive: true, force: true })
@@ -33,7 +33,7 @@ run(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--base', './',
 const html = read(out + '/engine/index.html')
 writeFileSync(out + '/engine-html.js', 'export default ' + JSON.stringify(html) + '\n')
 rmSync(out + '/engine/index.html')
-for (const file of ['app.js', 'drive.js', 'drafts.js']) cpSync('northstar/' + file, out + '/' + file)
+for (const file of ['app.js', 'drive.js', 'drafts.js', 'presentation.js']) cpSync('northstar/' + file, out + '/' + file)
 // The text engine reads SFNT bytes. Unpack the complete fonts at build time
 // so the same-origin catalog also works with Vietnamese text and no external API.
 const fonts = out + '/engine/fonts'

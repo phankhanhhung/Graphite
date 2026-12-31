@@ -11,6 +11,8 @@ export async function walk({ page, shell }) {
     const frame = await (await locator.elementHandle()).contentFrame()
     await frame.locator('[data-viewport]').first().waitFor()
     await frame.locator('.loading-overlay.show').first().waitFor({ state: 'hidden' })
+    await graphite.locator('iframe:not([inert])').waitFor()
+    await frame.locator('[data-viewport-canvas]').first().waitFor({ state: 'attached' })
     return frame
   }
   await shell.open('/drive')

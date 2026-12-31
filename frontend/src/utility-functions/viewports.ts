@@ -40,6 +40,7 @@ export function setupViewportResizeObserver(editor: EditorWrapper): () => void {
 			}
 
 			// Compute the logical size which corresponds to the physical size
+			if (!(physicalWidth > 0 && physicalHeight > 0)) continue;
 			const logicalWidth = physicalWidth / devicePixelRatio;
 			const logicalHeight = physicalHeight / devicePixelRatio;
 

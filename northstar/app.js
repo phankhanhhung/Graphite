@@ -1,6 +1,7 @@
 import html from './engine-html.js'
 import { Design, pathFor, routeId } from './drive.js'
 import { draftList, keepDrafts } from './drafts.js'
+import { watchPresentation } from './presentation.js'
 
 const base = new URL('./engine/', import.meta.url).href.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
 // Firefox can preload module and stylesheet URLs against the host route
@@ -109,7 +110,7 @@ export default {
       const blocked = design?.blocked
       const writing = doc && s.writes.has(doc.id)
       const readOnly = blocked === 'read-only' || host.entitlements.access() !== 'full'
-      const state = s.error || (!s.ready ? 'loading' : !doc ? 'empty' : writing ? 'saving' : blocked || (!doc.is_saved ? 'edited' :
+      const state = s.error || (!s.presented ? 'loading' : !doc ? 'empty' : writing ? 'saving' : blocked || (!doc.is_saved ? 'edited' :
         !file ? 'newFile' : file.notTaken ? 'pending' : file.waitingSince != null ? 'waiting' : file.store === 'private' ? 'local' : 'synced'))
       title.textContent = file?.name ?? doc?.name ?? ''
       title.title = title.textContent
@@ -120,11 +121,11 @@ export default {
         graphics.querySelector('h2').textContent = t('graphics')
         graphics.querySelector('p').textContent = t('graphicsHelp')
       }
-      buttons.new.disabled = !graphics.hidden || (!s.ready && !s.error) || readOnly
+      buttons.new.disabled = !graphics.hidden || (!s.presented && !s.error) || readOnly
       buttons.open.disabled = !graphics.hidden || busy(s) || !disk?.pickFile
-      buttons.save.disabled = !doc || !s.ready || writing || !!blocked || !disk
-      buttons.copy.disabled = !doc || !s.ready || writing || readOnly || !disk
-      s.frame.inert = !s.ready || readOnly
+      buttons.save.disabled = !doc || !s.presented || writing || !!blocked || !disk
+      buttons.copy.disabled = !doc || !s.presented || writing || readOnly || !disk
+      s.frame.inert = !s.presented || readOnly
     }
     function report(s, error, fallback) {
       if (!active(s)) return
@@ -183,9 +184,9 @@ export default {
             report(s, null, 'invalid')
             return
           }
-          clearTimeout(s.timeout)
           s.links.set(doc.id, s.initial)
           s.ready = true
+          s.presentation.loaded()
         }
         if (s.doc?.id !== doc?.id) {
           s.error = null
@@ -205,7 +206,7 @@ export default {
     function dispose(s) {
       if (!s || s.closed) return
       s.closed = true
-      clearTimeout(s.timeout)
+      s.presentation?.dispose()
       s.unsubscribe?.()
       s.frame.remove()
     }
@@ -246,7 +247,16 @@ export default {
         const source = srcdoc.replace('<html>', '<html lang="' + language + '">')
         frame.srcdoc = language === 'vi' ? source.replace('Starting Graphite', 'Đang khởi động Graphite').replace('Starting…', 'Đang khởi động…') : source
         shadow.querySelector('section').append(frame)
-        s.timeout = setTimeout(() => { if (!s.ready) report(s, null, 'failed') }, 60000)
+        s.presentation = watchPresentation(frame, {
+          redraw: () => { if (active(s) && !s.closing) s.editor.northstarRedraw() },
+          presented() {
+            if (!active(s)) return
+            s.presented = true
+            if (s.error === 'failed') s.error = null
+            show(s)
+          },
+          expired: () => { if (!s.error) report(s, null, 'failed') },
+        })
       } catch (error) {
         report(s, error, 'failed')
       }
