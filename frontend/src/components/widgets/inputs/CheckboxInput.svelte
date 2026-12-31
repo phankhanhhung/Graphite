@@ -122,6 +122,7 @@
 				background: var(--color-e-nearwhite);
 
 				.icon-label {
+					color: var(--color-2-mildblack);
 					fill: var(--color-2-mildblack);
 				}
 			}

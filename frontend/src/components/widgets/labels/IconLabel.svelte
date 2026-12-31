@@ -35,7 +35,8 @@
 </script>
 
 <LayoutRow class={`icon-label ${iconSizeClass} ${nodeIconClass} ${className} ${extraClasses}`.trim()} classes={{ disabled }} {tooltipLabel} {tooltipDescription} {tooltipShortcut} {...$$restProps}>
-	{@html ICON_SVG_STRINGS[icon] || "�"}
+	<!-- Unchecked boxes use an intentionally empty SVG string. -->
+	{@html ICON_SVG_STRINGS[icon] ?? "�"}
 </LayoutRow>
 
 <style lang="scss">

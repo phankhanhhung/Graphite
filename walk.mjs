@@ -152,6 +152,9 @@ export async function walk({ page, shell }) {
   await language('vi')
   await frame.locator('[data-layer]').filter({ has: frame.locator('[data-layer-name-input]:placeholder-shown') }).first().locator('.layer-name').click()
   check('reopened text retains every accent', await until(async () => (await textValue(frame)).includes(sample)))
+  const boxes = frame.locator('.checkbox-input input:not(:checked) + label .icon-label')
+  check('unchecked boxes do not show a replacement glyph', await boxes.count() > 0 &&
+    await boxes.evaluateAll(icons => icons.every(icon => !icon.textContent.includes('�'))))
   check('Vietnamese text node has a font and no resource warning', await until(async () =>
     await frame.getByText('Lato', { exact: true }).count() > 0 && !await frame.getByText(/nút gặp lỗi/).count()))
   await shell.shot('reopened-text')
