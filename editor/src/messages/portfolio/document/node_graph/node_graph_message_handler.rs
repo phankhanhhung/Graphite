@@ -3696,6 +3696,13 @@ impl NodeGraphMessageHandler {
 				false => (warning.node_path[depth], "Node graph warning within this node".to_string()),
 			});
 		errors.extend(warnings);
+		// Use the same text for drawing a badge and measuring its pointer target.
+		#[cfg(feature = "northstar")]
+		for (_, text) in &mut errors {
+			if let Some(label) = graph_ui::diagnostic_label(text) {
+				*text = label;
+			}
+		}
 
 		let fed = |node| network_interface.fed_input(&InputConnector::primary_input(node), breadcrumb_network_path).node_id().unwrap_or(node);
 		let mut shown = HashSet::new();

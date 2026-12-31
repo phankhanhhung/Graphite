@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import woff2 from 'wawoff2'
 
 process.chdir(fileURLToPath(new URL('../', import.meta.url)))
 const run = (program, args, options) => execFileSync(program, args, { stdio: 'inherit', ...options })
@@ -33,9 +34,23 @@ const html = read(out + '/engine/index.html')
 writeFileSync(out + '/engine-html.js', 'export default ' + JSON.stringify(html) + '\n')
 rmSync(out + '/engine/index.html')
 for (const file of ['app.js', 'drive.js', 'drafts.js']) cpSync('northstar/' + file, out + '/' + file)
+// The text engine reads SFNT bytes. Unpack the complete fonts at build time
+// so the same-origin catalog also works with Vietnamese text and no external API.
+const fonts = out + '/engine/fonts'
+mkdirSync(fonts, { recursive: true })
+for (const [weight, style] of [[100, 'hairline'], [300, 'light'], [400, 'normal'], [700, 'bold'], [900, 'black']]) {
+  for (const suffix of ['', '-italic']) {
+    const name = 'lato-' + style + suffix
+    const bytes = readFileSync('node_modules/lato-font/fonts/' + name + '/' + name + '.woff2')
+    writeFileSync(fonts + '/lato-' + weight + suffix + '.ttf', await woff2.decompress(bytes))
+  }
+}
+writeFileSync(fonts + '/lato.css', '@font-face{font-family:Lato;src:url("./lato-400.ttf") format("truetype");font-display:swap}')
 cpSync('demo-artwork', out + '/engine/demo-artwork', { recursive: true })
 writeFileSync(out + '/engine/third-party-licenses.txt', [
   'Graphite • https://github.com/GraphiteEditor/Graphite • Modified for NorthStar',
   read('LICENSE-MIT'), read('LICENSE-APACHE'), 'Lucide', read('node_modules/lucide-static/LICENSE'),
+  'Lato • Copyright (c) 2011-2015 by tyPoland Lukasz Dziedzic (http://www.typoland.com/) with Reserved Font Name "Lato".',
+  read('node_modules/lato-font/README.md').split('## Licenses')[1].trim(),
   read('frontend/third-party-licenses.txt'),
 ].join('\n\n'))

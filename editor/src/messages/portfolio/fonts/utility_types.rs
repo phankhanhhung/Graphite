@@ -18,6 +18,21 @@ struct FontListApiFamily {
 
 impl FontCatalog {
 	pub async fn load_from_api(client: &Client) -> Option<Self> {
+		// Home only allows same-origin requests. Resolve the default font relative to
+		// this version's editor assets, including when the editor runs in srcdoc.
+		if cfg!(all(feature = "northstar", target_family = "wasm")) {
+			let document = web_sys::window()?.document()?;
+			let base = url::Url::parse(&document.base_uri().ok()??).ok()?.join("fonts/").ok()?;
+			let mut styles = Vec::new();
+			for weight in [100, 300, 400, 700, 900] {
+				for italic in [false, true] {
+					let suffix = if italic { "-italic" } else { "" };
+					let url = base.join(&format!("lato-{weight}{suffix}.ttf")).ok()?.to_string();
+					styles.push(FontCatalogStyle { weight, italic, url });
+				}
+			}
+			return Some(Self(vec![FontCatalogFamily { name: "Lato".into(), styles }]));
+		}
 		let Some(bytes) = client.fetch(FONT_LIST_API).await else {
 			log::error!("failed to fetch font catalog from API");
 			return None;
@@ -156,6 +171,9 @@ impl FontCatalogStyle {
 
 	/// Get the URL for the stylesheet for loading a font preview for this style of the given family name, subsetted to only the letters in the family name.
 	pub fn preview_url(&self, family: impl Into<String>) -> String {
+		if cfg!(feature = "northstar") {
+			return "fonts/lato.css".into();
+		}
 		let name = family.into().replace(' ', "+");
 		let italic = if self.italic { "ital," } else { "" };
 		let weight = self.weight;

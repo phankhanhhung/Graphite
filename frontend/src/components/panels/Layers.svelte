@@ -1263,7 +1263,12 @@
 								<ThumbnailImage image={$thumbnailImages.get(listing.id)} />
 							{/if}
 						</div>
-						<div class="layer-name-and-chain" class:editing={listing.editingName} style:--chain-width={`${chainFullWidth(inlineSlots.length, slots.length > 0)}px`}>
+						<div
+							class="layer-name-and-chain"
+							class:editing={listing.editingName}
+							style:--chain-width={`${chainFullWidth(inlineSlots.length, slots.length > 0)}px`}
+							title={entry.alias || $translate("Untitled Layer")}
+						>
 							<LayoutRow class="layer-name" on:dblclick={() => onEditLayerName(listing)}>
 								<input
 									class="name-input"
@@ -1513,9 +1518,11 @@
 
 <style lang="scss">
 	.layers {
+		container: layers / inline-size;
+
 		// Control bar
 		.control-bar {
-			height: 32px;
+			min-height: 32px;
 			flex: 0 0 auto;
 			margin: 0 4px;
 			border-bottom: 1px solid var(--color-2-mildblack);
@@ -1551,6 +1558,74 @@
 
 			&:not(:has(*)) {
 				display: none;
+			}
+		}
+
+		.control-bar .widget-span .dropdown-box {
+			min-height: var(--widget-height);
+			height: auto;
+
+			.dropdown-label {
+				white-space: normal;
+				overflow-wrap: anywhere;
+				line-height: 17px;
+			}
+		}
+
+		@container layers (width < 354px) {
+			.control-bar {
+				.widget-span.row:first-child {
+					display: grid;
+					grid-template-columns: minmax(0, 1fr) auto;
+					gap: 4px;
+					padding: 4px 0;
+					> * {
+						margin: 0;
+						width: auto;
+						max-width: 100%;
+					}
+					> .separator {
+						display: none;
+					}
+					> .icon-button {
+						grid-area: 1 / 2;
+						align-self: center;
+					}
+					> .dropdown-input {
+						grid-area: 1 / 1;
+					}
+					> .number-input {
+						grid-column: 1 / -1;
+					}
+				}
+			}
+		}
+
+		@container layers (width < 128px) {
+			.control-bar .widget-span.row:first-child > .number-input {
+				padding-inline: 3px;
+				label,
+				input {
+					font-size: 12px;
+				}
+			}
+		}
+
+		@container layers (205px <= width < 354px) {
+			.control-bar .widget-span.row:first-child {
+				grid-template-columns: 1fr 0.75fr 24px;
+				> .dropdown-input {
+					grid-column: 1 / 3;
+				}
+				> .icon-button {
+					grid-column: 3;
+				}
+				> .number-input {
+					grid-column: 1;
+				}
+				> .number-input ~ .number-input {
+					grid-column: 2 / -1;
+				}
 			}
 		}
 
@@ -1744,6 +1819,15 @@
 					display: grid;
 					grid-template-columns: minmax(0, max-content) auto minmax(4px, 1fr) minmax(0, var(--chain-width));
 					align-items: center;
+
+					// Let the name claim its space before fitting optional inline node icons.
+					@container layers (width < 235px) {
+						grid-template-columns: minmax(0, max-content) auto 4px minmax(0, 1fr);
+
+						.layer-name {
+							margin-inline: 4px;
+						}
+					}
 
 					// While renaming, the name takes all the room its text needs, which the chain gives up until it disappears
 					&.editing {

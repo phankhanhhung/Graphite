@@ -3,16 +3,51 @@ mod name_field;
 mod pointer;
 mod reveal;
 
-// The host owns the locale. Only the presentation of anonymous nodes changes,
+// The host owns the locale. Only the presentation of anonymous nodes and diagnostics changes,
 // never the names in the network, clipboard, history or serialized document.
 #[cfg(feature = "northstar")]
 thread_local! {
 	static LABELS: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default();
+	static DIAGNOSTICS: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(feature = "northstar")]
 pub fn set_labels(labels: &str) {
-	LABELS.with_borrow_mut(|current| *current = serde_json::from_str(labels).unwrap_or_default());
+	let labels = serde_json::from_str::<std::collections::HashMap<String, String>>(labels).unwrap_or_default();
+	DIAGNOSTICS.with_borrow_mut(|patterns| {
+		*patterns = labels.iter().filter(|(key, _)| key.contains("{}")).map(|(key, value)| (key.clone(), value.clone())).collect();
+	});
+	LABELS.with_borrow_mut(|current| *current = labels);
+}
+
+// Keep resource IDs, URLs and parser details verbatim. Only match complete diagnostics.
+#[cfg(feature = "northstar")]
+pub(super) fn diagnostic_label(message: &str) -> Option<String> {
+	if let Some(label) = LABELS.with_borrow(|labels| labels.get(message).cloned()) {
+		return Some(label);
+	}
+	DIAGNOSTICS.with_borrow(|patterns| {
+		patterns.iter().find_map(|(source, translated)| {
+			let (start, pattern) = source.split_once("{}")?;
+			let mut rest = message.strip_prefix(start)?;
+			let mut parts = pattern.split("{}").peekable();
+			let mut output = translated.split("{}");
+			let mut result = output.next()?.to_owned();
+			while let Some(separator) = parts.next() {
+				if parts.peek().is_none() {
+					rest = rest.strip_suffix(separator)?;
+					break;
+				}
+				let (value, remaining) = rest.split_once(separator)?;
+				result.push_str(value);
+				result.push_str(output.next()?);
+				rest = remaining;
+			}
+			result.push_str(rest);
+			result.push_str(output.next()?);
+			output.next().is_none().then_some(result)
+		})
+	})
 }
 
 pub use name_field::{GraphName, GraphNameField, edited_name};

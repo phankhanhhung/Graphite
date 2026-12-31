@@ -204,6 +204,9 @@ pub struct TextButton {
 	// Content
 	#[widget_builder(constructor)]
 	pub label: String,
+	/// User-provided names must remain literal even when they match a translated action.
+	#[serde(default, rename = "literalLabel")]
+	pub literal_label: bool,
 	#[widget_builder(string)]
 	pub icon: Option<IconName>,
 	#[serde(rename = "hoverIcon")]

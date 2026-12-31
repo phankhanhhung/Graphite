@@ -1,7 +1,7 @@
 {
   "name": "northstar-graphite",
   "private": true,
-  "version": "0.1.3",
+  "version": "0.1.4",
   "type": "module",
   "northstar": {
     "app": "northstar.graphite",
@@ -18,6 +18,8 @@
     "node": ">=22"
   },
   "devDependencies": {
-    "lucide-static": "1.98.0"
+    "lato-font": "3.0.0",
+    "lucide-static": "1.98.0",
+    "wawoff2": "2.0.1"
   }
 }

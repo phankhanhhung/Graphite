@@ -40,6 +40,28 @@ export async function walk({ page, shell }) {
     await page.mouse.up()
     await page.keyboard.press('Escape')
   }
+  async function sizeDock(page,frame,width) {
+    const gutter = frame.locator('[data-gutter-horizontal]').first()
+    const dock = frame.locator('.inspector').first()
+    const start = await gutter.boundingBox()
+    const before = await dock.boundingBox()
+    const x = start.x + start.width / 2
+    const y = start.y + start.height / 3
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + before.width - width, y, { steps: 7 })
+    await page.mouse.up()
+    await page.mouse.move(420, 84)
+    await frame.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+    return (await dock.boundingBox()).width
+  }
+  async function clipped(frame) {
+    return frame.evaluate(() => {
+      const elements = document.querySelectorAll('.inspector .text-label, .inspector .field-input label, .inspector .widget-span.row, .inspector .radio-input, .layers .control-bar .widget-span, .layers .control-bar label')
+      return [...elements].filter(e => e.getClientRects().length && e.textContent.trim() &&
+        (e.clientWidth === 0 || e.scrollWidth > e.clientWidth + 2 || e.scrollHeight > e.clientHeight + 2)).map(e => e.textContent.trim().slice(0, 52))
+    })
+  }
   let frame = await open('/graphite/new')
   await language('vi')
   await frame.getByText('Tệp', { exact: true }).first().click()
@@ -57,6 +79,11 @@ export async function walk({ page, shell }) {
   await frame.locator('[data-tooltip-label="Rectangle"]').first().hover()
   await frame.getByText('Vẽ hình chữ nhật theo chiều rộng và cao đã chọn, có thể bo góc.', { exact: true }).first().waitFor({ timeout: 6500 })
   await shell.shot('node-help')
+  const originalWidth = (await frame.locator('.inspector').first().boundingBox()).width
+  check('drag the inspector down to 178 px', Math.abs(await sizeDock(page, frame, 178) - 178) < 2)
+  await frame.locator('.inspector').getByText('Tịnh tiến', { exact: true }).first().scrollIntoViewIfNeeded()
+  check('Vietnamese labels and coordinate controls fit a narrow dock', (await clipped(frame)).length === 0)
+  await shell.shot('narrow')
   const layerName = f => f.locator('[data-layer-name-input]').first()
   check('the default layer label is localized', await layerName(frame).getAttribute('placeholder') === 'Lớp mới')
   await frame.locator('.layer-name').first().dblclick()
@@ -64,9 +91,16 @@ export async function walk({ page, shell }) {
   await layerName(frame).press('Enter')
   await language('en')
   await frame.getByText('Rectangle', { exact: true }).first().waitFor()
+  check('English labels fit after switching the narrow dock', (await clipped(frame)).length === 0)
   check('unsaved work remains open in English', await count(frame) === 1 && await status('edited').isVisible())
   await language('vi')
   check('a user-provided layer name is never translated', await layerName(frame).inputValue() === 'Save')
+  await sizeDock(page, frame, originalWidth)
+  await frame.getByText('Tệp', { exact: true }).first().click()
+  await frame.getByText('Đóng', { exact: true }).first().click()
+  await frame.getByText(/có thay đổi chưa lưu/).first().waitFor({ timeout: 5000 })
+  await frame.getByText('Hủy', { exact: true }).first().click()
+  check('cancel the localized unsaved changes warning without losing work', await count(frame) === 1)
   await frame.getByText('Tệp', { exact: true }).first().click()
   await frame.getByText('Xuất…', { exact: true }).first().click()
   await frame.getByText('Hệ số tỉ lệ', { exact: true }).waitFor()
@@ -97,12 +131,30 @@ export async function walk({ page, shell }) {
   check('Drive, tab and layer names round-trip verbatim', await shell.in('.name').innerText() === fileName &&
     await frame.locator('[data-tab]').getByText(fileName, { exact: true }).count() === 1 && await layerName(frame).inputValue() === 'Save')
   await language('en')
-  await draw(frame, 126)
+  const sample = 'Tiếng Việt – Nguyễn Thị Ánh, đường phố'
+  const area = frame.locator('[data-viewport]').first()
+  const box = await area.boundingBox()
+  await area.click()
+  await page.keyboard.press('t')
+  await page.mouse.click(box.x + box.width * 0.48, box.y + box.height * 0.55)
+  await page.keyboard.insertText(sample)
+  await page.keyboard.press('Escape')
+  const textValue = async f => f.locator('.inspector textarea').evaluateAll(inputs => inputs.map(input => input.value))
+  check('Vietnamese text entered in English mode', await until(async () => (await textValue(frame)).includes(sample)))
+  check('the text toolbar leaves the graph switch visible', await frame.locator('.document .control-bar').first()
+    .evaluate(bar => bar.scrollWidth <= bar.clientWidth + 1 && bar.scrollHeight <= bar.clientHeight + 1))
+  check('the local font resolved', await until(async () => await frame.getByText('Lato', { exact: true }).count() > 0 &&
+    !await frame.getByText(/Nodes? Failed/).count()))
   await button('save').click()
   check('saving the second layer advances the same file', await until(() => drive.files().some(f => f.id === file.id && f.revisions === 2)))
   frame = await open(path)
   check('both layers survive reload', await until(async () => await count(frame) === 2))
   await language('vi')
+  await frame.locator('[data-layer]').filter({ has: frame.locator('[data-layer-name-input]:placeholder-shown') }).first().locator('.layer-name').click()
+  check('reopened text retains every accent', await until(async () => (await textValue(frame)).includes(sample)))
+  check('Vietnamese text node has a font and no resource warning', await until(async () =>
+    await frame.getByText('Lato', { exact: true }).count() > 0 && !await frame.getByText(/nút gặp lỗi/).count()))
+  await shell.shot('reopened-text')
   await shell.shot('reopened')
   await button('copy').click()
   await choose('Bản sao')

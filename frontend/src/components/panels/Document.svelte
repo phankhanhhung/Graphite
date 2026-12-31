@@ -655,8 +655,29 @@
 			flex: 0 0 auto;
 			padding: 0 4px;
 
-			.spacer {
-				min-width: 40px;
+			// Long localized tool options (notably the text styles) must not push
+			// the node graph switch beyond the visible edge of the canvas.
+			&:not(.for-graph) {
+				min-height: 32px;
+				height: auto;
+				flex-wrap: wrap;
+				align-items: center;
+				column-gap: 4px;
+
+				> .spacer {
+					display: none;
+				}
+
+				> .widget-span.row {
+					max-width: 100%;
+					height: auto;
+					flex-wrap: wrap;
+					row-gap: 4px;
+
+					&:last-child {
+						margin-left: auto;
+					}
+				}
 			}
 
 			// Keeps fields from shifting their neighbors as their values change length

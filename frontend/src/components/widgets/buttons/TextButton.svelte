@@ -22,6 +22,7 @@
 
 	// Content
 	export let label: string;
+	export let literalLabel = false;
 	export let icon: IconName | undefined = undefined;
 	export let hoverIcon: IconName | undefined = undefined;
 	export let disabled = false;
@@ -98,7 +99,7 @@
 			{/if}
 		{/if}
 		{#if label}
-			<TextLabel>{$translate(label)}</TextLabel>
+			<TextLabel>{literalLabel ? label : $translate(label)}</TextLabel>
 		{/if}
 	</button>
 	{#if menuListChildrenExists}

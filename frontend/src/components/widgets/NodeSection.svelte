@@ -331,17 +331,27 @@
 
 		// A layer only referred to by a button like the Data panel's, its 16px icon centered on the wire reaching it
 		&.node-reference {
-			// Only as tall as the button, so it's spaced from the sections around it like they are from each other
 			> .widget-span.row {
 				--row-height: 24px;
+				flex-wrap: wrap;
 			}
 
 			// As wide as its contents, unlike the Inspector's buttons that share their row, and flush within an outline like the sections'
 			.text-button {
 				position: relative;
 				flex-basis: auto;
+				min-width: 0;
+				max-width: 100%;
+				height: auto;
 				padding-left: calc(var(--wire-center) - 16px / 2);
 				--button-background-color: none;
+
+				.text-label {
+					min-width: 0;
+					white-space: normal;
+					overflow-wrap: anywhere;
+					line-height: 17px;
+				}
 
 				&:hover:not(.disabled) {
 					--button-background-color: var(--color-5-dullgray);
@@ -419,7 +429,9 @@
 			text-align: left;
 			align-items: center;
 			display: flex;
-			flex: 0 0 24px;
+			flex: 0 0 auto;
+			min-height: 24px;
+			flex-wrap: wrap;
 			padding: 0;
 			border: 0;
 			background: none;
@@ -489,12 +501,12 @@
 
 			// As wide as the name, with the buttons pushed to the end
 			.text-label {
-				height: 18px;
+				padding-block: 3px;
 				margin-left: 4px;
 				margin-right: auto;
-				flex: 0 1 auto;
-				overflow: hidden;
-				text-overflow: ellipsis;
+				flex: 1 1 72px;
+				white-space: normal;
+				overflow-wrap: anywhere;
 			}
 
 			.progress-bar {
@@ -511,6 +523,8 @@
 		}
 
 		> .body {
+			// Nested nodes have less room than the dock. Measure each body independently.
+			container: parameters / inline-size;
 			// Clear of the outline, which its background would otherwise cover
 			margin: 0 1px 1px;
 			padding: 0 7px;
@@ -519,6 +533,9 @@
 			overflow: hidden;
 
 			> .widget-span.row {
+				flex-wrap: wrap;
+				column-gap: 4px;
+
 				&:first-child {
 					margin-top: 4px;
 				}
@@ -531,54 +548,102 @@
 					margin-left: 16px;
 				}
 
+				// Use real gaps instead of fixed-width spacer widgets when rows wrap.
+				> .separator.horizontal:is(.section, .unrelated, .related),
+				> .text-label:first-of-type:empty {
+					display: none;
+				}
+
 				> .text-label:first-of-type {
-					flex: 0 1 calc(20% + var(--absorbed-room, 0px) - var(--wire-indent, 0px));
+					flex: 0 0 min(34%, 138px);
+					min-width: 0;
+					margin-left: 16px;
+					white-space: normal;
+					overflow-wrap: anywhere;
+					line-height: 17px;
+					align-content: center;
+				}
+
+				> .parameter-expose-button:first-child {
 					margin-left: 16px;
 
-					// A parameter name keeps its column until the widgets after it are squeezed to a usable width, then gives up space and fades where it's cut off
-					&:not(:last-child, .parameter-chain-toggle) {
-						overflow: hidden;
-						mask-image: linear-gradient(to left, transparent, black 12px);
-					}
-				}
-
-				// A blank assist and the gap after it become room for the name
-				> .text-label:first-of-type:has(+ .separator.section + .separator.unrelated) {
-					--absorbed-room: calc(24px + 16px);
-
-					+ .separator.section,
-					+ .separator.section + .separator.unrelated {
-						display: none;
-					}
-				}
-
-				// An optional parameter's checkbox fills the assist, so only the gap before it becomes room for the name
-				> .text-label:first-of-type:has(+ .separator.unrelated + .separator.related) {
-					--absorbed-room: 16px;
-
-					+ .separator.unrelated {
-						display: none;
-					}
-				}
-
-				// Indented to leave room for the wire that rises past to the connector of an input whose chain is shown
-				> .parameter-expose-button:first-child {
-					margin-left: 20px;
-
-					// Shortened by the indent so the widgets after it stay aligned with other rows
 					+ .text-label {
-						--wire-indent: 20px;
+						margin-left: 8px;
 					}
 				}
 
-				// A chain toggle is only as wide as its text, so the rest of the row isn't clickable, only shrinking once the row runs out
 				> .text-label.parameter-chain-toggle:first-of-type {
 					flex: 0 1 auto;
-					min-width: 0;
+
+					.name {
+						white-space: normal;
+						overflow-wrap: anywhere;
+					}
 				}
 
-				> .parameter-expose-button + .text-label:first-of-type {
-					margin-left: 8px;
+				> .text-label:first-child {
+					margin-left: 36px;
+				}
+
+				> .color-input {
+					height: var(--widget-height);
+				}
+
+				> .field-input label {
+					flex-shrink: 0;
+				}
+
+				> .radio-input.radio-input {
+					display: flex;
+					flex-wrap: wrap;
+					height: auto;
+					min-width: 0;
+					flex-basis: 90px;
+
+					button {
+						flex: 1 1 auto;
+						min-height: 20px;
+						height: auto;
+						min-width: 0;
+					}
+				}
+
+				> .dropdown-input,
+				> .radio-input,
+				> .text-button {
+					max-width: 100%;
+					min-width: min(100%, 76px);
+					height: auto;
+					.text-label {
+						white-space: normal;
+						overflow-wrap: anywhere;
+						line-height: 17px;
+					}
+					.dropdown-box,
+					button {
+						min-height: var(--widget-height);
+						height: auto;
+					}
+				}
+
+				// Move the controls below the name as a group, keeping coordinate pairs together.
+				@container parameters (width < 292px) {
+					&:has(> .field-input ~ .field-input, > .dropdown-input, > .slider-input, > .radio-input, > .corner-radius-input, > .checkbox-input, > .text-area-input)
+						> .text-label:first-of-type:not(.parameter-chain-toggle) {
+						flex-basis: calc(100% - 36px);
+						margin-bottom: 0;
+					}
+				}
+
+				@container parameters (width < 182px) {
+					> .text-label:first-of-type:not(.parameter-chain-toggle) {
+						flex-basis: calc(100% - 36px);
+						margin-bottom: 0;
+					}
+
+					> .number-input:has(label) {
+						flex-basis: 82px;
+					}
 				}
 
 				> .corner-radius-input {
@@ -605,17 +670,6 @@
 							}
 						}
 					}
-				}
-
-				// A label with no expose button before it lines up with the parameter names that follow one
-				> .text-label:first-child {
-					margin-left: calc(20px + 8px + 8px);
-					--wire-indent: 20px;
-				}
-
-				> .separator.horizontal.unrelated {
-					flex-shrink: 1;
-					min-width: 8px;
 				}
 
 				// Widgets share the row's width, each narrowing to no less than a usable width

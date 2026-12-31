@@ -1401,6 +1401,7 @@ pub fn node_reference_button(
 	let already_selected = network_interface.selected_nodes_in_nested_network(network_path).is_some_and(|selected| selected.0 == [node_id]);
 
 	TextButton::new(name)
+		.literal_label(network_interface.node_metadata(&node_id, network_path).is_some_and(|meta| !meta.persistent_metadata.display_name.is_empty()))
 		.icon(icon)
 		.disabled(!in_open_network || already_selected)
 		.tooltip_label(if is_layer { "Select Layer" } else { "Select Node" })
