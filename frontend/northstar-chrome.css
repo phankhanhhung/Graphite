@@ -1,0 +1,96 @@
+/* Only loaded by the embedded NorthStar editor. Leave the canvas, artwork,
+   node type colors and the geometry of the tool shelf to Graphite. */
+.main-window {
+	--ns-panel: #2b2b2b;
+	--ns-control: #383838;
+	--ns-hover: #4f4f4f;
+	--ns-selected: #2667ad;
+	--ns-focus: #8ac2ff;
+	--color-e-nearwhite: #dedede;
+	--color-5-dullgray: var(--ns-hover);
+}
+
+.main-window :is(.title-bar, .tool-shelf, .status-bar, .inspector, .layers) {
+	background-color: var(--ns-panel);
+}
+
+.main-window .panel {
+	--color-1-nearblack: #1a1a1a;
+	--color-3-darkgray: #363636;
+}
+
+.main-window :is(.control-bar, .tab-bar) {
+	--color-1-nearblack: #1e1e1e;
+	--color-4-dimgray: var(--ns-control);
+}
+
+.main-window .tab-bar .tab.active .name {
+	font-weight: 600;
+}
+
+/* IconLabel is also used for 16px menu versions of the 24px tools. */
+.icon-label > svg:is(.lucide, .ns-tool) {
+	width: 100%;
+	height: 100%;
+	fill: none !important;
+}
+
+.icon-label.size-16 > svg.lucide {
+	stroke-width: 1.75;
+}
+
+.icon-label.size-24 > svg.lucide {
+	stroke-width: 1.6;
+}
+
+.disabled .icon-label:not(.node-icon) > svg.lucide,
+.icon-label.disabled:not(.node-icon) > svg.lucide {
+	opacity: 0.5;
+}
+
+/* Keep the shelf's column calculation in sync with the compact separator. */
+.main-window .document .tool-shelf-and-viewport-area {
+	--ns-tool-gap: 3px;
+	--height-of-separator: calc(2 * var(--ns-tool-gap) + 1px);
+}
+
+.main-window .tool-shelf .tools .separator.vertical.section {
+	margin-block: var(--ns-tool-gap);
+}
+
+/* Inset the visible tile while retaining the 32px pointer target and wrapping. */
+.main-window .tool-shelf .tools .icon-button {
+	background: var(--ns-control);
+	box-shadow: inset 0 0 0 2px var(--ns-panel);
+	border-radius: 4px;
+}
+
+.main-window .tool-shelf .tools .icon-label {
+	width: 20px;
+	height: 20px;
+}
+
+.main-window .tool-shelf .tools .icon-button:enabled:hover {
+	background: var(--ns-hover);
+	color: white;
+}
+
+.main-window .tool-shelf .tools .icon-button.emphasized:enabled,
+.main-window .icon-button.emphasized:enabled,
+.main-window .radio-input button.active:enabled,
+.main-window .checkbox-input input:checked:enabled + label .checkbox-box,
+.main-window .layers .layer.selected:not(.selected-but-not-in-selected-network),
+.main-window .menu-list .floating-menu-content .row:is(.hovered, .open, .active):not(.disabled) {
+	background-color: var(--ns-selected);
+	color: white;
+}
+
+.main-window .checkbox-input input:checked:enabled + label .checkbox-box .icon-label {
+	color: white;
+}
+
+.main-window :is(.icon-button, .radio-input button, .text-button):focus-visible,
+.main-window .checkbox-input input:focus-visible + label .checkbox-box {
+	outline: 2px solid var(--ns-focus);
+	outline-offset: -2px;
+}

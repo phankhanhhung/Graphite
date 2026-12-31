@@ -18,7 +18,7 @@
 	import type { SubscriptionsRouter } from "/src/subscriptions-router";
 	import { fillChoiceColor, createSRgba8, sRgba8FromCSS } from "/src/utility-functions/colors";
 	import { translate } from "/src/utility-functions/locale";
-	import { setupViewportResizeObserver, hasFirstArtworkBeenReceived, markFirstArtworkReceived } from "/src/utility-functions/viewports";
+	import { setupViewportResizeObserver, observeViewport, hasFirstArtworkBeenReceived, markFirstArtworkReceived } from "/src/utility-functions/viewports";
 	import type { EditorWrapper, FrontendRuler, MenuDirection, MouseCursorIcon, SRGBA8 } from "/wrapper/pkg/graphite_wasm_wrapper";
 
 	let rulerHorizontal: RulerInput | undefined;
@@ -104,7 +104,7 @@
 	let canvasHeight: number | undefined = undefined;
 
 	let removeUpdatePixelRatio: (() => void) | undefined;
-	let viewportResizeObserver: ResizeObserver | undefined;
+	let cleanupInnerViewport: (() => void) | undefined;
 	let cleanupViewportResizeObserver: (() => void) | undefined;
 
 	// Dimension is rounded up to the nearest even number because resizing is centered, and dividing an odd number by 2 for centering causes antialiasing
@@ -427,10 +427,7 @@
 		cleanupViewportResizeObserver = setupViewportResizeObserver(editor);
 
 		// Also observe the inner viewport for canvas sizing and ruler updates
-		viewportResizeObserver = new ResizeObserver(() => {
-			updateViewportInfo();
-		});
-		if (viewport) viewportResizeObserver.observe(viewport);
+		if (viewport) cleanupInnerViewport = observeViewport(viewport, new ResizeObserver(updateViewportInfo));
 
 		// The canvas takes on the viewport's new size just as the first frame drawn for it lands
 		canvasRedrawObserver = new MutationObserver(() => (heldFrameOffset = undefined));
@@ -439,7 +436,7 @@
 
 	onDestroy(() => {
 		cleanupViewportResizeObserver?.();
-		viewportResizeObserver?.disconnect();
+		cleanupInnerViewport?.();
 		canvasRedrawObserver?.disconnect();
 		removeUpdatePixelRatio?.();
 

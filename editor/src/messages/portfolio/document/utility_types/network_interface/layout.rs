@@ -747,12 +747,14 @@ impl NodeNetworkInterface {
 				self.create_wire(&OutputConnector::primary_output(*node_id), &parent_input, network_path);
 			}
 
-			self.set_chain_position(node_id, network_path);
+			if !import {
+				self.set_chain_position(node_id, network_path);
+			}
 		}
 		// Something already feeds the layer's content: splice this node between the parent and that existing node
 		else {
 			let feeder = current_input.as_node();
-			let feeder_position = feeder.and_then(|feeder| self.position(&feeder, network_path));
+			let feeder_position = feeder.filter(|_| !import).and_then(|feeder| self.position(&feeder, network_path));
 
 			// Wire: [parent] -> [new node] -> [existing node]
 			if import {
@@ -763,7 +765,9 @@ impl NodeNetworkInterface {
 			}
 
 			// Ensure all upstream nodes from here are marked as chain-positioned
-			self.force_set_upstream_to_chain(node_id, network_path);
+			if !import {
+				self.force_set_upstream_to_chain(node_id, network_path);
+			}
 
 			// A feeder outside the chain, like a group's top layer, steps one chain width left from where it was drawn to make room for the new node
 			if !import
@@ -773,6 +777,14 @@ impl NodeNetworkInterface {
 			{
 				self.place_at(&feeder, feeder_position - IVec2::new(NODE_CHAIN_WIDTH, 0), network_path);
 			}
+		}
+
+		// The SVG importer builds a fresh chain from source to reader. Each new node
+		// has one reader, so the same offset remains valid when the next node is
+		// spliced in. Asking for absolute positions here lays out the entire graph
+		// for every path, long before the importer's final tree layout.
+		if import {
+			self.set_relative_position(node_id, IVec2::new(-NODE_CHAIN_WIDTH, 0), network_path);
 		}
 	}
 

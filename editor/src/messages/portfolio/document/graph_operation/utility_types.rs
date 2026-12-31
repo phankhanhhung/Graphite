@@ -1155,6 +1155,12 @@ impl<'a> ModifyInputsContext<'a> {
 
 	/// Set the input, refresh the Inspector, and run the document graph if skip_rerender is false
 	pub fn set_input_with_refresh(&mut self, input_connector: InputConnector, input: NodeInput, skip_rerender: bool) {
+		// SVG paint and stroke values belong to newly wired nodes. No inspector
+		// or renderer can observe an individual value until the tree is complete.
+		if self.import && matches!(input, NodeInput::Value { .. }) {
+			self.network_interface.set_input_for_import(&input_connector, input, &[]);
+			return;
+		}
 		self.network_interface.set_input(&input_connector, input, &[]);
 		self.responses.add(InspectorMessage::Refresh);
 		if !skip_rerender {

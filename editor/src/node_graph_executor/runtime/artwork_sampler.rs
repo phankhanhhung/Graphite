@@ -77,7 +77,7 @@ impl ArtworkSampler {
 	}
 
 	/// Whether a sample is queued or being read back.
-	#[cfg(test)]
+	#[cfg(any(test, all(target_family = "wasm", feature = "wasm")))]
 	pub fn is_busy(&self) -> bool {
 		!self.queued.is_empty() || self.in_flight.strong_count() > 0
 	}

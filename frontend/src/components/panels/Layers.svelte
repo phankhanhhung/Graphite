@@ -113,7 +113,14 @@
 	// The document and layers the backend was last told have rows rendered, which it sends the details and thumbnails of
 	let renderedDocumentSent: bigint | undefined = undefined;
 	let renderedLayersSent = "";
-	const listAreaResizeObserver = new ResizeObserver(() => updateRenderedRows());
+	let lastListHeight: number | undefined;
+	const listAreaResizeObserver = new ResizeObserver(([entry]) => {
+		// Listings have fixed row heights. Changing just the panel width
+		// doesn't change the visible range or require fresh layer details.
+		if (!entry || entry.contentRect.height === lastListHeight) return;
+		lastListHeight = entry.contentRect.height;
+		updateRenderedRows();
+	});
 
 	// Interactive dragging
 	let draggable = true;
@@ -1169,7 +1176,7 @@
 	}
 </script>
 
-<LayoutCol class="layers" on:dragleave={fileDragLeave}>
+<LayoutCol class="layers" data-gutter-content on:dragleave={fileDragLeave}>
 	<LayoutRow class="control-bar" scrollableX={true}>
 		<WidgetLayout layout={layersPanelControlBarLeftLayout} layoutTarget="LayersPanelControlLeftBar" />
 	</LayoutRow>

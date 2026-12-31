@@ -28,6 +28,10 @@ pub struct NavigationMessageContext<'a> {
 
 #[derive(Debug, Clone, PartialEq, Default, ExtractField)]
 pub struct NavigationMessageHandler {
+	/// Only set while dispatching one browser camera gesture. The ordinary pan and
+	/// zoom code still updates PTZ. Expensive picking and rendering follow on settle.
+	#[cfg(feature = "northstar")]
+	pub(crate) preview_camera: bool,
 	navigation_operation: NavigationOperation,
 	mouse_position: ViewportPosition,
 	finish_operation_with_click: bool,
@@ -159,6 +163,12 @@ impl MessageHandler<NavigationMessage, NavigationMessageContext<'_>> for Navigat
 				let transformed_delta = document_to_viewport.inverse().transform_vector2(delta);
 
 				ptz.pan += transformed_delta;
+				#[cfg(feature = "northstar")]
+				if self.preview_camera && !graph_view_overlay_open {
+					let transform = self.calculate_offset_transform(viewport.center_in_viewport_space().into(), ptz);
+					network_interface.set_document_to_viewport_transform(transform);
+					return;
+				}
 				responses.add(EventMessage::CanvasTransformed);
 				responses.add(DocumentMessage::PTZUpdate);
 			}
@@ -288,6 +298,12 @@ impl MessageHandler<NavigationMessage, NavigationMessageContext<'_>> for Navigat
 					return;
 				};
 				ptz.set_zoom(zoom_factor.clamp(VIEWPORT_ZOOM_SCALE_MIN, VIEWPORT_ZOOM_SCALE_MAX));
+				#[cfg(feature = "northstar")]
+				if self.preview_camera && !graph_view_overlay_open {
+					let transform = self.calculate_offset_transform(viewport.center_in_viewport_space().into(), ptz);
+					network_interface.set_document_to_viewport_transform(transform);
+					return;
+				}
 				if graph_view_overlay_open {
 					responses.add(NodeGraphMessage::UpdateGraphBarRight);
 				} else {
@@ -646,6 +662,60 @@ fn zoom_levels() -> impl Iterator<Item = f64> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[cfg(feature = "northstar")]
+	#[tokio::test]
+	async fn camera_preview_preserves_pan_zoom_and_final_transform() {
+		use crate::test_utils::EditorTestUtils;
+
+		let mut results = Vec::new();
+		for preview in [false, true] {
+			let mut editor = EditorTestUtils::create();
+			editor.new_document().await;
+			editor.set_viewport_size(DVec2::ZERO, DVec2::new(1120., 640.)).await;
+			editor.handle_message(NavigationMessage::CanvasFlip).await;
+			editor.handle_message(NavigationMessage::CanvasTiltSet { angle_radians: 0.23 }).await;
+			let mut transforms = Vec::new();
+			editor.active_document_mut().navigation_handler.preview_camera = preview;
+			for (dx, dy, zoom_factor) in [(64., -13., 1.24), (-0.45, 0.9, 1.08), (1.2, 28.4, 0.91)] {
+				editor.handle_message(NavigationMessage::CanvasPan { delta: DVec2::new(dx, dy) }).await;
+				transforms.push(editor.active_document().metadata().document_to_viewport);
+				editor.handle_message(NavigationMessage::CanvasZoomSet { zoom_factor }).await;
+				transforms.push(editor.active_document().metadata().document_to_viewport);
+			}
+			editor.active_document_mut().navigation_handler.preview_camera = false;
+			editor.handle_message(DocumentMessage::PTZUpdate).await;
+			assert_eq!(transforms.last(), Some(&editor.active_document().metadata().document_to_viewport));
+			assert_ne!(transforms.first(), transforms.last());
+			results.push(transforms);
+		}
+		assert_eq!(results[0], results[1]);
+	}
+
+	#[cfg(feature = "northstar")]
+	#[tokio::test]
+	async fn camera_preview_only_defers_view_autosaves() {
+		use crate::test_utils::EditorTestUtils;
+
+		let mut editor = EditorTestUtils::create();
+		editor.new_document().await;
+		editor.handle_message(PortfolioMessage::AutoSaveAllDocuments).await;
+		editor.handle_message(NavigationMessage::CanvasPan { delta: DVec2::new(30., 5.) }).await;
+		assert!(!editor.active_document_mut().has_unsaved_view_settled());
+		// The viewport observer is paused throughout the gutter drag. Even
+		// identical positions across several polls must not serialize the tree.
+		for _ in 0..3 {
+			editor.editor.dispatcher.defer_view_autosave();
+			assert!(!editor.active_document_mut().has_unsaved_view_settled());
+		}
+		assert!(editor.active_document_mut().has_unsaved_view_settled());
+
+		editor.draw_rect(0., 0., 100., 100.).await;
+		assert!(!editor.active_document().is_auto_saved());
+		editor.editor.dispatcher.defer_view_autosave();
+		editor.handle_message(PortfolioMessage::AutoSaveAllDocuments).await;
+		assert!(editor.active_document().is_auto_saved());
+	}
 
 	#[test]
 	fn the_zoom_levels_step_up_evenly_to_the_deepest_zoom() {

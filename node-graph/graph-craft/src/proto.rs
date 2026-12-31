@@ -80,15 +80,7 @@ impl PartialEq for ConstructionArgs {
 		match (&self, &other) {
 			(Self::Nodes(n1), Self::Nodes(n2)) => n1 == n2,
 			(Self::Value(v1), Self::Value(v2)) => v1 == v2,
-			_ => {
-				use std::hash::Hasher;
-				let hash = |input: &Self| {
-					let mut hasher = rustc_hash::FxHasher::default();
-					input.cache_hash(&mut hasher);
-					hasher.finish()
-				};
-				hash(self) == hash(other)
-			}
+			_ => false,
 		}
 	}
 }
@@ -146,6 +138,12 @@ impl ProtoNode {
 	/// A stable node ID is a hash of a node that should stay constant. This is used in order to remove duplicates from the graph.
 	pub fn stable_node_id(&self) -> Option<NodeId> {
 		use std::hash::Hasher;
+		// These IDs are used directly to address typed inputs, not as keys
+		// with a second equality check. FxHasher uses usize on wasm32, so
+		// unrelated nodes in large SVGs could share the same 32-bit ID.
+		#[cfg(target_pointer_width = "32")]
+		let mut hasher = std::hash::DefaultHasher::new();
+		#[cfg(not(target_pointer_width = "32"))]
 		let mut hasher = rustc_hash::FxHasher::default();
 
 		self.identifier.as_str().hash(&mut hasher);
@@ -1119,7 +1117,13 @@ mod test {
 		assert_eq!(construction_network.nodes[0].1.identifier.as_str(), "value");
 		let ids: Vec<_> = construction_network.nodes.iter().map(|(id, _)| *id).collect();
 
-		// If this assert fails: These NodeIds seem to be changing when you modify TaggedValue, just update them.
+		for (id, node) in &construction_network.nodes {
+			assert_eq!(node.stable_node_id(), Some(*id));
+		}
+		assert!(ids.iter().any(|id| id.0 > u32::MAX as u64));
+
+		// The native 64-bit IDs must remain unchanged.
+		#[cfg(target_pointer_width = "64")]
 		assert_eq!(
 			ids,
 			vec![NodeId(7074930193456627328), NodeId(651950451264872860), NodeId(15983493604836528424), NodeId(2458326405488235061)]

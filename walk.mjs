@@ -89,6 +89,33 @@ export async function walk({ page, shell }) {
   }
   let frame = await open('/graphite/new')
   await language('vi')
+  const shelf = frame.locator('.tool-shelf .tools .icon-button')
+  const pen = shelf.filter({ has: frame.locator('.ns-tool-pen') })
+  await pen.click()
+  const selected = tool => tool.evaluate(el => el.classList.contains('emphasized') &&
+    getComputedStyle(el).backgroundColor === 'rgb(38, 103, 173)' &&
+    getComputedStyle(el.querySelector('svg')).color === 'rgb(255, 255, 255)')
+  check('the pen shows the active tile', await until(() => selected(pen)))
+  const select = shelf.filter({ has: frame.locator('.ns-tool-select') })
+  await select.click()
+  check('switching tools transfers the active tile', await until(async () => await selected(select) && !(await selected(pen))))
+  const modes = frame.locator('.control-bar .radio-input button[data-tooltip-label^="Render Mode"] svg')
+  check('normal, outline, pixels and SVG have distinct icons',
+    await modes.evaluateAll(icons => new Set(icons.map(icon => icon.innerHTML)).size === 4))
+  const initialSize = page.viewportSize()
+  try {
+    await page.setViewportSize({ width: 900, height: 510 })
+    check('the last row of compact tools clears the color controls and keeps full click targets',
+      await until(() => shelf.evaluateAll(tools => tools.length >= 15 && tools.every(tool => {
+        const box = tool.getBoundingClientRect()
+        const icon = tool.querySelector('svg')?.getBoundingClientRect()
+        return box.width === 32 && box.height === 32 && icon?.width === 20 && icon.height === 20 &&
+          tool.contains(document.elementFromPoint(box.left + 16, box.bottom - 2))
+      }))))
+    await shell.shot('compact-tools')
+  } finally {
+    await page.setViewportSize(initialSize)
+  }
   await frame.getByText('Tệp', { exact: true }).first().click()
   await frame.getByText('Tùy chọn…', { exact: true }).first().click()
   await frame.getByText('Tùy chọn trình biên tập', { exact: true }).waitFor()

@@ -577,6 +577,10 @@ impl MessageHandler<GraphOperationMessage, GraphOperationMessageContext<'_>> for
 				if let Some(name) = name {
 					network_interface.set_display_name(&id, name, &[]);
 				}
+
+				// The child paint setters skip their individual notifications in import mode.
+				responses.add(InspectorMessage::Refresh);
+				responses.add(NodeGraphMessage::RunDocumentGraph);
 			}
 		}
 	}
@@ -862,19 +866,13 @@ fn import_usvg_node(modify_inputs: &mut ModifyInputsContext, node: &usvg::Node, 
 
 	match node {
 		usvg::Node::Group(group) => {
-			// Collect child extents for O(n) position calculation
-			let mut child_extents_svg_order: Vec<u32> = Vec::new();
 			let mut group_extents_map: HashMap<LayerNodeIdentifier, Vec<u32>> = HashMap::new();
 
 			// Enable import mode: skips expensive is_acyclic checks and per-node cache invalidation
 			// during wiring since we're building a known tree structure where cycles are impossible
 			modify_inputs.import = true;
 
-			for child in group.children() {
-				if let Some(extent) = import_usvg_node_inner(modify_inputs, child, NodeId::new(), layer, 0, gradient_info, &mut group_extents_map) {
-					child_extents_svg_order.push(extent);
-				}
-			}
+			let child_extents_svg_order = import_svg_children(modify_inputs, group.children(), layer, gradient_info, &mut group_extents_map);
 
 			modify_inputs.import = false;
 			modify_inputs.layer_node = Some(layer);
@@ -899,6 +897,46 @@ fn import_usvg_node(modify_inputs: &mut ModifyInputsContext, node: &usvg::Node, 
 			import_usvg_text(modify_inputs, node, text, layer, gradient_info);
 		}
 	}
+}
+
+// Each sibling is a Merge whose evaluation calls the next sibling on the
+// browser stack. Split very wide stacks into contiguous, unstyled folders.
+// Do not combine paths: their paint order and individual editability matter.
+const SVG_STACK_LIMIT: usize = 128;
+const SVG_BRANCH_SIZE: usize = 32;
+
+fn import_svg_children(
+	modify_inputs: &mut ModifyInputsContext,
+	children: &[usvg::Node],
+	parent: LayerNodeIdentifier,
+	gradient_info: &SvgGradientInfo,
+	group_extents_map: &mut HashMap<LayerNodeIdentifier, Vec<u32>>,
+) -> Vec<u32> {
+	if children.len() <= SVG_STACK_LIMIT {
+		return children
+			.iter()
+			.filter_map(|child| import_usvg_node_inner(modify_inputs, child, NodeId::new(), parent, 0, gradient_info, group_extents_map))
+			.collect();
+	}
+
+	let size = children.len().div_ceil(SVG_BRANCH_SIZE).max(SVG_BRANCH_SIZE);
+	let mut extents = Vec::new();
+	for chunk in children.chunks(size) {
+		if !chunk.iter().any(usvg_node_makes_layer) {
+			continue;
+		}
+		let folder = modify_inputs.create_layer(NodeId::new());
+		modify_inputs.network_interface.move_layer_to_stack_for_import(folder, parent, 0, &[]);
+		let contents = import_svg_children(modify_inputs, chunk, folder, gradient_info, group_extents_map);
+		extents.push(svg_group_extent(&contents));
+		group_extents_map.insert(folder, contents);
+	}
+	extents
+}
+
+fn svg_group_extent(children: &[u32]) -> u32 {
+	let gaps = (2 * children.len() as u32).saturating_sub(1);
+	gaps * STACK_VERTICAL_GAP as u32 + children.iter().sum::<u32>()
 }
 
 /// Recursively import a usvg node as a descendant of the root import layer.
@@ -926,21 +964,11 @@ fn import_usvg_node_inner(
 
 	match node {
 		usvg::Node::Group(group) => {
-			let mut child_extents: Vec<u32> = Vec::new();
-			for child in group.children() {
-				if let Some(extent) = import_usvg_node_inner(modify_inputs, child, NodeId::new(), layer, 0, gradient_info, group_extents_map) {
-					child_extents.push(extent);
-				}
-			}
+			let child_extents = import_svg_children(modify_inputs, group.children(), layer, gradient_info, group_extents_map);
 			modify_inputs.layer_node = Some(layer);
 			apply_usvg_group_compositing(modify_inputs, group);
 
-			let n = child_extents.len();
-			let total_extent = if n == 0 {
-				0
-			} else {
-				(2 * STACK_VERTICAL_GAP as u32) * n as u32 - STACK_VERTICAL_GAP as u32 + child_extents.iter().sum::<u32>()
-			};
+			let total_extent = svg_group_extent(&child_extents);
 			group_extents_map.insert(layer, child_extents);
 			Some(total_extent)
 		}
@@ -1582,6 +1610,19 @@ mod tests {
 		let metadata = editor.active_document().metadata();
 		let leaves = metadata.all_layers().filter(|layer| layer.children(metadata).next().is_none()).collect();
 		(editor, leaves)
+	}
+
+	#[tokio::test]
+	async fn wide_svg_stacks_preserve_every_leaf_and_bound_the_fanout() {
+		let mut svg = String::from(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="20">"#);
+		for x in 0..1000 {
+			svg.push_str(&format!(r#"<rect x="{x}" width="1" height="10"/>"#));
+		}
+		svg.push_str("</svg>");
+		let (editor, leaves) = import_svg(&svg).await;
+		let metadata = editor.active_document().metadata();
+		assert_eq!(leaves.len(), 1000);
+		assert!(metadata.all_layers().all(|layer| layer.children(metadata).count() <= SVG_STACK_LIMIT));
 	}
 
 	#[tokio::test]

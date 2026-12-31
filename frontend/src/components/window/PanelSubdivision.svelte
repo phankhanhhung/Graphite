@@ -4,6 +4,7 @@
 	import LayoutRow from "/src/components/layout/LayoutRow.svelte";
 	import Panel from "/src/components/window/Panel.svelte";
 	import type { PortfolioStore } from "/src/stores/portfolio";
+	import { beginGutterResize } from "/src/utility-functions/viewports";
 	import type { DockingSplitDirection, DocumentInfo, EditorWrapper, PanelGroupState, PanelLayoutSubdivision, PanelType } from "/wrapper/pkg/graphite_wasm_wrapper";
 
 	const MIN_PANEL_SIZE = 100;
@@ -24,7 +25,6 @@
 	// Local size overrides for gutter resizing (keyed by child index)
 	let sizeOverrides: Record<number, number> = {};
 	// Gutter resize state
-	let gutterResizeRestore: [number, number] | undefined = undefined;
 	let pointerCaptureId: number | undefined = undefined;
 	let activeResizeCleanup: (() => void) | undefined = undefined;
 	let lastGutterClickTarget: EventTarget | undefined = undefined;
@@ -56,7 +56,7 @@
 	}
 
 	function resizePanel(e: PointerEvent, prevIndex: number, nextIndex: number) {
-		if (!(subdivision && "Split" in subdivision)) return;
+		if (!(subdivision && "Split" in subdivision) || activeResizeCleanup || e.button !== 0 || !e.isPrimary) return;
 
 		const gutter = e.target;
 		if (!(gutter instanceof HTMLDivElement)) return;
@@ -101,41 +101,78 @@
 
 		const mouseStart = isHorizontal ? e.clientX : e.clientY;
 
+		let scheduled: number | undefined;
+		let pending = mouseStart;
+		const resumeViewport = beginGutterResize(editor);
+		// Keep the list's container queries, chain widths, and inspector
+		// widgets stable while the pointer is moving. Their outer boxes still
+		// follow the divider, with natural layout restored at release.
+		const contents = isHorizontal ? [prevSibling, nextSibling].flatMap((panel) => Array.from(panel.querySelectorAll<HTMLElement>("[data-gutter-content]"))) : [];
+		const widths = contents.map((el) => el.getBoundingClientRect().width);
+		contents.forEach((el, i) => {
+			el.style.setProperty("--gutter-content-width", `${widths[i]}px`);
+			el.classList.add("gutter-content");
+		});
+		const [nextGrow, prevGrow] = [nextSibling.style.flexGrow, prevSibling.style.flexGrow];
+		const cleanup = () => {
+			removeListeners();
+			if (scheduled !== undefined) cancelAnimationFrame(scheduled);
+			if (pointerCaptureId !== undefined && gutter.hasPointerCapture(pointerCaptureId)) gutter.releasePointerCapture(pointerCaptureId);
+			pointerCaptureId = undefined;
+			activeResizeCleanup = undefined;
+			nextSibling.style.flexGrow = nextGrow;
+			prevSibling.style.flexGrow = prevGrow;
+			contents.forEach((el) => {
+				el.classList.remove("gutter-content");
+				el.style.removeProperty("--gutter-content-width");
+			});
+			resumeViewport();
+		};
+
 		const abortResize = () => {
 			lastGutterClickTarget = undefined;
-			if (pointerCaptureId) gutter.releasePointerCapture(pointerCaptureId);
-			pointerCaptureId = undefined;
-			removeListeners();
-			activeResizeCleanup = undefined;
-
-			if (gutterResizeRestore !== undefined) {
-				sizeOverrides[nextIndex] = gutterResizeRestore[0];
-				sizeOverrides[prevIndex] = gutterResizeRestore[1];
-				sizeOverrides = sizeOverrides;
-				gutterResizeRestore = undefined;
-			}
+			cleanup();
 		};
 
-		const onPointerMove = (e: PointerEvent) => {
-			const mouseCurrent = isHorizontal ? e.clientX : e.clientY;
-			let mouseDelta = mouseStart - mouseCurrent;
-			if (mouseDelta !== 0) dragged = true;
-
+		// During capture, touch only the adjacent boxes. Publishing to the
+		// recursive subdivision tree on every move also rebuilds unrelated UI.
+		const sizes = () => {
+			let mouseDelta = mouseStart - pending;
 			mouseDelta = Math.max(nextSiblingSize + mouseDelta, MIN_PANEL_SIZE) - nextSiblingSize;
 			mouseDelta = prevSiblingSize - Math.max(prevSiblingSize - mouseDelta, MIN_PANEL_SIZE);
-
-			if (gutterResizeRestore === undefined) gutterResizeRestore = [resolvedSizes[nextIndex], resolvedSizes[prevIndex]];
-
-			sizeOverrides[nextIndex] = (adjacentFlexGrowTotal * (nextSiblingSize + mouseDelta)) / adjacentPixelTotal;
-			sizeOverrides[prevIndex] = (adjacentFlexGrowTotal * (prevSiblingSize - mouseDelta)) / adjacentPixelTotal;
-			sizeOverrides = sizeOverrides;
+			return [(adjacentFlexGrowTotal * (nextSiblingSize + mouseDelta)) / adjacentPixelTotal, (adjacentFlexGrowTotal * (prevSiblingSize - mouseDelta)) / adjacentPixelTotal];
 		};
 
-		const onPointerUp = () => {
-			gutterResizeRestore = undefined;
-			if (pointerCaptureId) gutter.releasePointerCapture(pointerCaptureId);
-			removeListeners();
-			activeResizeCleanup = undefined;
+		const applyResize = () => {
+			scheduled = undefined;
+			const [next, prev] = sizes();
+			nextSibling.style.flexGrow = String(next);
+			prevSibling.style.flexGrow = String(prev);
+		};
+
+		const onPointerMove = (event: PointerEvent) => {
+			if (event.pointerId !== pointerCaptureId) return;
+			// This captured move belongs to the gutter, not to any drawing tool.
+			event.stopPropagation();
+			pending = isHorizontal ? event.clientX : event.clientY;
+			if (!dragged && pending === mouseStart) return;
+			dragged = true;
+			scheduled ??= requestAnimationFrame(applyResize);
+		};
+
+		const onCancel = (event: PointerEvent) => {
+			if (event.pointerId === pointerCaptureId) abortResize();
+		};
+
+		const onPointerUp = (event: PointerEvent) => {
+			if (event.pointerId !== pointerCaptureId) return;
+			pending = isHorizontal ? event.clientX : event.clientY;
+			dragged ||= pending !== mouseStart;
+			cleanup();
+			if (dragged) {
+				const [next, prev] = sizes();
+				sizeOverrides = { ...sizeOverrides, [nextIndex]: next, [prevIndex]: prev };
+			}
 
 			// Wait until release: even a one-pixel adjustment is a drag, not a second click.
 			const doubleClick = !dragged && now - lastGutterClickTime < DOUBLE_CLICK_MILLISECONDS && lastGutterClickTarget === gutter;
@@ -162,6 +199,9 @@
 		const addListeners = () => {
 			document.addEventListener("pointermove", onPointerMove);
 			document.addEventListener("pointerup", onPointerUp);
+			document.addEventListener("pointercancel", onCancel);
+			gutter.addEventListener("lostpointercapture", onCancel);
+			window.addEventListener("blur", abortResize);
 			document.addEventListener("mousedown", onMouseDown);
 			document.addEventListener("keydown", onKeyDown);
 		};
@@ -169,12 +209,15 @@
 		const removeListeners = () => {
 			document.removeEventListener("pointermove", onPointerMove);
 			document.removeEventListener("pointerup", onPointerUp);
+			document.removeEventListener("pointercancel", onCancel);
+			gutter.removeEventListener("lostpointercapture", onCancel);
+			window.removeEventListener("blur", abortResize);
 			document.removeEventListener("mousedown", onMouseDown);
 			document.removeEventListener("keydown", onKeyDown);
 		};
 
 		addListeners();
-		activeResizeCleanup = removeListeners;
+		activeResizeCleanup = cleanup;
 	}
 
 	function crossPanelDrop(sourcePanelId: string, targetPanelId: string, insertIndex: number) {
@@ -263,6 +306,12 @@
 {/if}
 
 <style lang="scss">
+	.workspace-grid-subdivision :global(.gutter-content) {
+		min-width: var(--gutter-content-width);
+		max-width: var(--gutter-content-width);
+		will-change: transform;
+	}
+
 	.workspace-grid-resize-gutter {
 		flex: 0 0 4px;
 		border-radius: 2px;

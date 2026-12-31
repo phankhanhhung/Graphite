@@ -13,6 +13,34 @@ export function markFirstArtworkReceived(): void {
 	firstArtworkEverReceived = true;
 }
 
+// A gutter drag changes the live panel layout every frame. Leave the last
+// rendered surface in its clipped viewport until the final size is known.
+const resizeObservers = new Map<ResizeObserver, HTMLElement>();
+let gutterDrags = 0;
+
+export function beginGutterResize(editor: EditorWrapper): () => void {
+	if (gutterDrags++ === 0) {
+		if (import.meta.env.MODE === "northstar") editor.northstarGutterResize(true);
+		resizeObservers.forEach((_, observer) => observer.disconnect());
+	}
+	return () => {
+		if (--gutterDrags === 0) {
+			if (import.meta.env.MODE === "northstar") editor.northstarGutterResize(false);
+			resizeObservers.forEach((viewport, observer) => observer.observe(viewport));
+		}
+	};
+}
+
+// Freeze both the drawing surface and its rulers until the final layout.
+export function observeViewport(viewport: HTMLElement, observer: ResizeObserver): () => void {
+	resizeObservers.set(observer, viewport);
+	if (!gutterDrags) observer.observe(viewport);
+	return () => {
+		resizeObservers.delete(observer);
+		observer.disconnect();
+	};
+}
+
 export function setupViewportResizeObserver(editor: EditorWrapper): () => void {
 	const viewports = Array.from(window.document.querySelectorAll("[data-viewport-container]"));
 	if (viewports.length <= 0) return () => {};
@@ -62,9 +90,5 @@ export function setupViewportResizeObserver(editor: EditorWrapper): () => void {
 		}
 	});
 
-	resizeObserver.observe(viewport);
-
-	return () => {
-		resizeObserver.disconnect();
-	};
+	return observeViewport(viewport, resizeObserver);
 }

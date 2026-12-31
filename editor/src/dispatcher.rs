@@ -116,6 +116,67 @@ const DEBUG_MESSAGE_BLOCK_LIST: &[MessageDiscriminant] = &[
 // TODO: Find a way to combine these with the list above. We use strings for now since these are the standard variant names used by multiple messages. But having these also type-checked would be best.
 const DEBUG_MESSAGE_ENDING_BLOCK_LIST: &[&str] = &["PointerMove", "PointerOutsideViewport", "Overlays", "Draw", "CurrentTime", "Time"];
 
+#[cfg(feature = "northstar")]
+#[derive(Clone, Copy)]
+pub struct CameraPreview {
+	pub document: DocumentId,
+	pub(crate) transform: glam::DAffine2,
+	pub(crate) bounds: Option<[glam::DVec2; 2]>,
+}
+
+#[cfg(feature = "northstar")]
+impl Dispatcher {
+	pub fn active_camera_document(&self) -> Option<DocumentId> {
+		let portfolio = &self.message_handlers.portfolio_message_handler;
+		portfolio.active_document_id().filter(|_| portfolio.active_document().is_some_and(|doc| !doc.graph_view_overlay_open))
+	}
+
+	/// The panel can still be moving when the viewport observer is paused.
+	/// Reset only the active document's view debounce, never its content hash.
+	pub fn defer_view_autosave(&mut self) {
+		if let Some(doc) = self.message_handlers.portfolio_message_handler.active_document_mut() {
+			doc.view_in_motion();
+		}
+	}
+
+	pub fn needs_animation_frames(&self) -> bool {
+		let handlers = &self.message_handlers;
+		!self.frontend_update_messages.is_empty()
+			|| handlers.animation_message_handler.is_playing(handlers.portfolio_message_handler.active_document_id())
+			|| handlers.broadcast_message_handler.has_frame_work()
+	}
+
+	/// Run the normal bindings, wheel acceleration, zoom constraints and anchor
+	/// math. Suppress only camera redraw notifications for this one input.
+	pub fn handle_camera_input(&mut self, message: Message) -> Option<CameraPreview> {
+		let id = self.active_camera_document();
+		let preview = id.is_some() && !self.message_handlers.animation_message_handler.is_playing(id);
+		let before = self.message_handlers.portfolio_message_handler.active_document_mut().and_then(|doc| {
+			if !preview || doc.metadata().structure.len() < 2048 {
+				return None;
+			}
+			// The cached layer footprints belong to the rendered camera.
+			// Resolve the document-space bounds before applying the first
+			// delta, or that delta will be subtracted from the bounds.
+			let bounds = doc.network_interface.document_bounds_document_space_with_stroke_and_effects(true);
+			doc.navigation_handler.preview_camera = true;
+			Some((doc.metadata().document_to_viewport, bounds))
+		});
+		self.handle_message(message, true);
+		let (before, bounds) = before?;
+		let id = id?;
+		let portfolio = &mut self.message_handlers.portfolio_message_handler;
+		let doc = portfolio.document_mut(id)?;
+		doc.navigation_handler.preview_camera = false;
+		let after = doc.metadata().document_to_viewport;
+		if before == after {
+			return None;
+		}
+		doc.view_in_motion();
+		Some(CameraPreview { document: id, transform: after, bounds })
+	}
+}
+
 impl Dispatcher {
 	pub fn new(
 		environment: Environment,

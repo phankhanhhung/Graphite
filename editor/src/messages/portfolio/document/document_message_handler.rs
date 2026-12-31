@@ -3626,6 +3626,13 @@ impl DocumentMessageHandler {
 		is_unsaved && is_still
 	}
 
+	/// A camera returning to its previous position between two autosave polls
+	/// is still moving. Keep content autosaves independent of this view debounce.
+	#[cfg(feature = "northstar")]
+	pub(crate) fn view_in_motion(&mut self) {
+		self.last_view = None;
+	}
+
 	/// Whether the last autosave stored all of the document, given the hash of what one would write now.
 	pub fn is_stored_as(&self, contents_hash: u64) -> bool {
 		!self.network_interface.has_deltas() && self.auto_saved_contents.as_ref().is_some_and(|&(auto_saved, _)| auto_saved == contents_hash)

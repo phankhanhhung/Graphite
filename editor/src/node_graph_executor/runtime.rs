@@ -63,6 +63,8 @@ pub struct NodeRuntime {
 	pub(super) delta_updates: usize,
 
 	viewport_artwork: Option<ViewportArtwork>,
+	#[cfg(all(target_family = "wasm", feature = "wasm"))]
+	navigation: NavigationPreview,
 	artwork_sampler: ArtworkSampler,
 
 	/// The graph compiled for each export, unless it failed to compile.
@@ -103,6 +105,49 @@ pub struct NodeRuntime {
 	/// Cached surface for Wasm viewport rendering (reused across frames)
 	#[cfg(all(target_family = "wasm", feature = "wasm"))]
 	wasm_canvas_cache: CanvasSurfaceHandle,
+}
+
+/// The camera of the last *fully evaluated* viewport. A navigation preview
+/// always samples that texture, never the previously resampled frame.
+#[cfg(all(target_family = "wasm", feature = "wasm"))]
+#[derive(Default)]
+struct NavigationPreview {
+	source: Option<(Footprint, f64)>,
+	input: Option<graphene_std::runtime::Instant>,
+	start: Option<graphene_std::runtime::Instant>,
+	shown: Option<DAffine2>,
+}
+
+/// Test the part of the document actually visible in the new view. A drawing
+/// clipped on the right can still scroll vertically without exposing new pixels
+/// from that side. Work in logical viewport units to handle display scaling.
+#[cfg(all(feature = "northstar", any(test, all(target_family = "wasm", feature = "wasm"))))]
+fn camera_covers_view(source: glam::DAffine2, target: glam::DAffine2, extent: glam::DVec2, [min, max]: [glam::DVec2; 2]) -> bool {
+	use glam::DVec2;
+	let corners = |a: DVec2, b: DVec2| [a, b, DVec2::new(a.x, b.y), DVec2::new(b.x, a.y)];
+	let projected = corners(min, max).map(|p| target.transform_point2(p));
+	let left_top = projected.into_iter().fold(extent, DVec2::min).max(DVec2::ZERO);
+	let right_bottom = projected.into_iter().fold(DVec2::ZERO, DVec2::max).min(extent);
+	let to_source = source * target.inverse();
+	let epsilon = DVec2::splat(1e-6);
+	corners(left_top, right_bottom).into_iter().all(|p| {
+		let point = to_source.transform_point2(p);
+		point.cmpge(-epsilon).all() && point.cmple(extent + epsilon).all()
+	})
+}
+
+#[cfg(all(test, feature = "northstar"))]
+#[test]
+fn camera_preview_distinguishes_visible_edges_from_clipped_ones() {
+	use glam::{DAffine2, DVec2};
+	let extent = DVec2::new(500., 300.);
+	let bounds = [DVec2::new(50., 10.), DVec2::new(550., 290.)];
+	let covers = |x, y| camera_covers_view(DAffine2::IDENTITY, DAffine2::from_translation(DVec2::new(x, y)), extent, bounds);
+	assert!(covers(0., -120.));
+	assert!(covers(0., 120.));
+	assert!(covers(40., 0.));
+	assert!(!covers(-1., 0.));
+	assert!(!camera_covers_view(DAffine2::IDENTITY, DAffine2::from_scale(DVec2::splat(0.8)), extent, bounds));
 }
 
 /// Messages passed from the editor thread to the node runtime thread.
@@ -203,6 +248,8 @@ impl NodeRuntime {
 			delta_updates: 0,
 
 			viewport_artwork: None,
+			#[cfg(all(target_family = "wasm", feature = "wasm"))]
+			navigation: NavigationPreview::default(),
 			artwork_sampler: ArtworkSampler::default(),
 
 			export_graphs: HashMap::new(),
@@ -265,6 +312,10 @@ impl NodeRuntime {
 		while let Ok(request) = self.receiver.try_recv() {
 			match request {
 				GraphRuntimeRequest::GraphUpdate(mut update) => {
+					#[cfg(all(target_family = "wasm", feature = "wasm"))]
+					{
+						self.navigation = NavigationPreview::default();
+					}
 					self.observer.replace_all(std::mem::take(&mut update.observations));
 					graph_update = Some(match graph_update.take() {
 						Some(queued) => update.after(queued),
@@ -385,6 +436,16 @@ impl NodeRuntime {
 		self.sample_artwork();
 
 		if let Some(viewport) = viewport {
+			#[cfg(all(target_family = "wasm", feature = "wasm"))]
+			{
+				if self.preview_navigation(&viewport, false) {
+					// Preserve the pending evaluation. The next browser frame checks the
+					// deadline even when this was the last wheel or pointer event.
+					self.dirty.store(true, Ordering::Release);
+					return None;
+				}
+				self.navigation = NavigationPreview::default();
+			}
 			self.run_viewport(viewport).await;
 			self.sample_artwork();
 		}
@@ -420,6 +481,10 @@ impl NodeRuntime {
 				_ => None,
 			};
 			if content.is_some() {
+				#[cfg(all(target_family = "wasm", feature = "wasm"))]
+				if request.graph_ui_config.is_none() && !request.render_config.for_export {
+					self.navigation.source = Some((request.render_config.viewport, request.render_config.scale));
+				}
 				self.viewport_artwork = content;
 				self.artwork_sampler.artwork_changed(self.viewport_artwork.clone());
 				let path_contents = path_contents(&observations);
@@ -431,6 +496,86 @@ impl NodeRuntime {
 
 		self.overlays_stale = true;
 		self.graph_ui_stale = true;
+	}
+
+	#[cfg(all(target_family = "wasm", feature = "wasm"))]
+	pub fn navigation_input(&mut self, active: bool) {
+		self.navigation.input = active.then(graphene_std::runtime::Instant::now);
+	}
+
+	// Keep the real camera, input dispatch, graph edits, exports and artwork samples
+	// authoritative. Only the viewport compositing step may reuse the previous GPU
+	// textures for a short, explicitly signalled navigation gesture.
+	#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+	pub fn preview_camera(&mut self, camera: crate::dispatcher::CameraPreview) -> bool {
+		let Some(mut request) = self.pending.clone() else { return false };
+		if self.dirty.load(Ordering::Acquire) || self.overlays_stale || self.graph_ui_stale || self.export_requested {
+			return false;
+		}
+		request.render_config.viewport.transform = camera.transform;
+		let complete = self.navigation.source.is_some_and(|(source, scale)| {
+			camera
+				.bounds
+				.is_some_and(|bounds| camera_covers_view(source.transform, camera.transform, source.resolution.as_dvec2() / scale, bounds))
+		});
+		self.navigation_input(true);
+		self.preview_navigation(&request, complete)
+	}
+
+	#[cfg(all(target_family = "wasm", feature = "wasm"))]
+	fn preview_navigation(&mut self, request: &ExecutionRequest, complete: bool) -> bool {
+		let (Some(input), Some((source, scale))) = (self.navigation.input, self.navigation.source) else {
+			return false;
+		};
+		let target = request.render_config.viewport;
+		if request.graph_ui_config.is_some() || self.graph_ui_texture.is_some() || self.artwork_sampler.is_busy()
+			|| request.render_config.for_export || request.render_config.scale != scale || source.resolution != target.resolution
+			// Separate wheel notches can be more than 100 ms apart. Don't start
+			// a costly full pass just as the next notch arrives. Limit continuous
+			// reuse as well, so newly exposed edges are refreshed during long pans.
+			|| input.elapsed().as_millis() >= 160 || (!complete && self.navigation.start.is_some_and(|start| start.elapsed().as_millis() >= 500))
+		{
+			return false;
+		}
+		// Age only continuously exposed edges. Returning to a covered view
+		// ends that exposure even when the pointer gesture is still active.
+		if complete {
+			self.navigation.start = None;
+		}
+		if source.transform == target.transform && self.navigation.shown.is_none() {
+			return complete;
+		}
+		if self.navigation.shown == Some(target.transform) {
+			return true;
+		}
+
+		let mut delta = target.transform * source.transform.inverse();
+		delta.translation *= scale;
+		let zoom = delta.matrix2.x_axis.length();
+		let center = source.resolution.as_dvec2() * 0.5;
+		if !delta.is_finite() || !(0.7..=1.45).contains(&zoom) || (!complete && delta.transform_point2(center).distance(center) > center.min_element() * 0.55) {
+			return false;
+		}
+		let Some(artwork) = &self.viewport_artwork else { return false };
+		let Some(executor) = self.editor_api.application_io.as_ref().and_then(|io| io.gpu_executor()) else {
+			return false;
+		};
+		let (width, height) = (artwork.displayed.width(), artwork.displayed.height());
+		let transform = kurbo::Affine::new(delta.to_cols_array());
+		let limit = executor.context().device.limits().max_texture_dimension_2d;
+		let mut scene = VelloSceneBuilder::new(width as u16, height as u16, kurbo::Affine::IDENTITY, limit);
+		scene.draw_texture(artwork.displayed.clone(), ImageSampler::new(), transform);
+		if let Some(overlays) = &self.overlays_texture {
+			let fit = kurbo::Affine::scale_non_uniform(width as f64 / overlays.width() as f64, height as f64 / overlays.height() as f64);
+			scene.draw_texture(overlays.clone(), ImageSampler::new(), transform * fit);
+		}
+		let frame = executor.render_vello_scene_on_canvas(&mut self.overlays_canvas, scene);
+		self.wasm_canvas_cache.present(&frame, executor);
+		if !complete {
+			self.navigation.start.get_or_insert_with(graphene_std::runtime::Instant::now);
+		}
+		self.navigation.shown = Some(target.transform);
+		true
 	}
 
 	fn draw_overlays(&mut self, request: &ExecutionRequest) {

@@ -75,6 +75,7 @@ export function isForInputMethod(e: KeyboardEvent): boolean {
 }
 
 export async function onKeyDown(e: KeyboardEvent, editor: EditorWrapper, dialogStore: DialogStore) {
+	navigationPreview(editor, false);
 	// Before any waiting, while the browser can still be kept from moving the focus through the page's elements
 	if (e.key === "Tab") {
 		if (tabBetweenTextFields(e)) return;
@@ -111,6 +112,16 @@ export async function onKeyUp(e: KeyboardEvent, editor: EditorWrapper, dialogSto
 	}
 }
 
+// A hint for the WASM compositor only. Keep dispatching all original events,
+// including pen samples and wheel deltas, to the normal camera and tools.
+function navigationPreview(editor: EditorWrapper, active: boolean) {
+	if (import.meta.env.MODE === "northstar") editor.northstarNavigation(active);
+}
+
+function targetsGutter(e: PointerEvent) {
+	return e.target instanceof Element && e.target.closest("[data-gutter-horizontal], [data-gutter-vertical]");
+}
+
 // Pointer events
 
 // While any pointer button is already down, additional button down events are not reported, but they are sent as `pointermove` events and these are handled in the backend
@@ -118,6 +129,10 @@ export function onPointerMove(e: PointerEvent, editor: EditorWrapper) {
 	if (e.isPrimary) latestPointerPosition = { x: e.clientX, y: e.clientY };
 
 	if (!e.buttons) viewportPointerInteractionOngoing = false;
+
+	// Hovering a workspace divider cannot hit canvas artwork. Leave held
+	// pointer samples (including pen strokes crossing a divider) untouched.
+	if (!e.buttons && !canvasTextField && targetsGutter(e)) return;
 
 	// Don't redirect pointer movement to the backend if there's no ongoing interaction and it's over a floating menu on top of the canvas
 	// TODO: A better approach is to pass along a boolean to the backend's input preprocessor so it can know if it's being occluded by the GUI.
@@ -134,11 +149,16 @@ export function onPointerMove(e: PointerEvent, editor: EditorWrapper) {
 	if (detectShake(coalesced.length > 0 ? coalesced : [e])) editor.onMouseShake(e.clientX, e.clientY, e.buttons, modifiers, e.timeStamp);
 
 	const earlierSamples = new Float64Array(coalesced.flatMap(pointerSample));
+	if (e.buttons === 4 && viewportPointerInteractionOngoing && !canvasTextField) navigationPreview(editor, true);
 	editor.onMouseMove(e.clientX, e.clientY, e.buttons, modifiers, ...pointerAttributes(e), earlierSamples);
 }
 
 /// Heard before anything pressed gets to act on the press, or to keep it from being heard.
 export function onPointerDownCapture(e: PointerEvent, editor: EditorWrapper) {
+	// A gutter can take over directly from the wheel. Its release will
+	// commit both the pending camera and the new viewport dimensions.
+	const gutter = e.isPrimary && e.button === BUTTON_LEFT && targetsGutter(e);
+	if (!gutter) navigationPreview(editor, false);
 	if (e.isPrimary) latestPointerPosition = { x: e.clientX, y: e.clientY };
 	settleCanvasTextField?.();
 
@@ -201,6 +221,7 @@ export function abandonPressInCanvas(e: PointerEvent, editor: EditorWrapper) {
 
 /// Has a drag made while editing text end where it last was when the browser takes over the gesture, which it doesn't give the position of.
 export function onPointerCancel(e: PointerEvent, editor: EditorWrapper) {
+	navigationPreview(editor, false);
 	if (!canvasTextField || !viewportPointerInteractionOngoing || !e.isPrimary) return;
 
 	viewportPointerInteractionOngoing = false;
@@ -208,6 +229,7 @@ export function onPointerCancel(e: PointerEvent, editor: EditorWrapper) {
 }
 
 export function onPointerUp(e: PointerEvent, editor: EditorWrapper) {
+	navigationPreview(editor, false);
 	// Don't let the browser navigate back or forward when using the buttons on some mice
 	// TODO: This works in Chrome but not in Firefox
 	// TODO: Possible workaround: use the browser's history API to block navigation:
@@ -299,6 +321,7 @@ export function onWheelScroll(e: WheelEvent, editor: EditorWrapper) {
 	if (isTargetingCanvas) {
 		e.preventDefault();
 		const modifiers = makeKeyboardModifiersBitfield(e);
+		if (!e.buttons && !canvasTextField) navigationPreview(editor, true);
 		editor.onWheelScroll(e.clientX, e.clientY, e.buttons, e.deltaX, e.deltaY, e.deltaZ, modifiers, e.timeStamp);
 	}
 }

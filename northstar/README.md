@@ -4,6 +4,8 @@ This preview embeds the Graphite web editor in its own frame. Home supplies the 
 
 The editable names, file contents and menu action values are independent of the display locale. Keep English source strings in the editor, add their Vietnamese equivalents to `frontend/src/vi.json`, and translate only at presentation boundaries. The node graph uses the same catalog when it draws its labels. The shell walk switches languages with a dialog open and with an unsaved layer, searches for a node without accents and verifies names on Drive.
 
+The embedded editor uses the same dark panels and blue selection as miniPaint. The tool shelf renders 20 px icons inside 32 px buttons. Its compact separator height also feeds the column calculation. Keep the NorthStar-only rules in `frontend/northstar-chrome.css` and the compact tool drawings in `frontend/vite.northstar.ts`. No miniPaint installation or asset request is needed.
+
 ## Build
 
 Use Node 22 or newer, Rust with the `wasm32-unknown-unknown` target, the wasm-bindgen CLI matching Cargo.lock, cargo-about and NorthStar CLI. This checkout was tested with Node 24, Rust nightly, wasm-bindgen 0.2.129 and cargo-about 0.9.2. Start with a clean clone without the separately licensed official branding directory. The integration uses Lucide icons and an independent label. Third-party notices are packaged with the editor.
@@ -24,6 +26,16 @@ Use an unpacked NorthStar test shell with a built Home. The optional Drive repo 
 NorthStar downloads at most three 2 MiB WebAssembly parts at a time into one buffer. Each part must have the expected length. An interrupted, incomplete or stalled part (12 seconds without progress) gets up to three retries after 0.5, 1.5 and 3 seconds. A short Retry-After from the storage worker extends that wait.
 
 If downloads still fail, Retry resumes in the same frame one part at a time. Completed parts stay in memory until the frame closes. Keep the tab open to resume. The editor initializes only after all parts arrive and Drive writes stay disabled until the design is visible.
+
+### SVG and navigation regression test
+
+After changes to the Rust engine, rebuild the WebAssembly wrapper and frontend together. Pass `northstar/navigation-walk.mjs` as the walk module to the test shell's `runWalk` with Graphite as the starting app. Run it once with the simulated company Drive. Then pass `{ ...walk, drive: false }`, both built apps and Drive components to verify reopening through the private Drive file list. The test imports 1,000 sibling shapes, cancels and commits panel drags, checks pan and wheel rendering against a forced redraw, then verifies layer IDs and ordering after reopening.
+
+Large sibling stacks are split into unstyled folders during SVG import. Each shape remains a separate layer. During navigation, the WebGL preview can briefly show a clipped edge until the next full render. On release, check that the artwork returns to full detail and that merely moving the view creates no extra Drive revision.
+
+For drawings with at least 2,048 entries in the layer tree, check the NorthStar camera path with the 10,000-layer grouped fixture in NorthStar's `scripts/render/graphics`. Test a middle-button drag from idle, wheel movement after a pan, and a redraw after release. A clipped source needs refreshing only when it exposes missing artwork. The frame loop wakes on input and keeps running for playback, caret, snapping and other active listeners. Idle polling for history and sync runs every 200 ms, independently of the one-second document autosave.
+
+For the stepwise pan regression, measure the cached artwork bounds before the first camera change. With a 32 by 23 pixel first step, using the new camera to interpret old footprints would shift those bounds and force a full evaluation mid-drag. Set `GRAPHICS_AFTER_WHEEL=1` for the 10,000-layer benchmark to include an immediate wheel-to-gutter transition. Confirm the inspector tracks the pointer, Escape restores its width, release keeps the final width, and neither path leaves fixed widths on the layers or inspector contents. Saving the view alone can wait for panel resizing. Content changes still use the normal autosave schedule.
 
 ## File handling
 

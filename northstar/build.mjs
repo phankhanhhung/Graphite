@@ -20,7 +20,10 @@ if (!process.argv.includes('--frontend-only') && process.env.NORTHSTAR_FRONTEND_
     resolve(target, 'wasm32-unknown-unknown/release/graphite_wasm_wrapper.wasm'), '--no-demangle'])
   run('cargo', ['run', '--locked', '-p', 'third-party-licenses'])
 }
-if (!read(wasm + '.d.ts').includes('northstarRedraw(')) throw Error('Build WASM with the northstar feature first')
+const bindings = read(wasm + '.d.ts')
+if (!['northstarRedraw(', 'northstarNavigation(', 'northstarGutterResize('].every(name => bindings.includes(name))) {
+  throw Error('Rebuild WASM with the northstar feature before building the frontend')
+}
 
 const out = resolve('dist-remote')
 rmSync(out, { recursive: true, force: true })
@@ -71,6 +74,8 @@ cpSync('demo-artwork', out + '/engine/demo-artwork', { recursive: true })
 writeFileSync(out + '/engine/third-party-licenses.txt', [
   'Graphite • https://github.com/GraphiteEditor/Graphite • Modified for NorthStar',
   read('LICENSE-MIT'), read('LICENSE-APACHE'), 'Lucide', read('node_modules/lucide-static/LICENSE'),
+  // cargo-about's default feature set omits the embedded WASM allocator.
+  'dlmalloc • https://github.com/alexcrichton/dlmalloc-rs', read('northstar/dlmalloc-LICENSE-MIT.txt'),
   'Lato • Copyright (c) 2011-2015 by tyPoland Lukasz Dziedzic (http://www.typoland.com/) with Reserved Font Name "Lato".',
   read('node_modules/lato-font/README.md').split('## Licenses')[1].trim(),
   read('frontend/third-party-licenses.txt'),

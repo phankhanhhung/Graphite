@@ -69,6 +69,14 @@ const names: Record<string, string> = {
 	"custom-color": "pipette",
 	"frame-all": "scan",
 	"frame-selected": "scan-search",
+	"render-mode-normal": "image",
+	"render-mode-outline": "square-dashed",
+	"render-mode-pixels": "grid-2x2",
+	"render-mode-svg": "code",
+	"gradient-spread-clear": "square-dashed",
+	"gradient-spread-pad": "move-horizontal",
+	"gradient-spread-reflect": "flip-horizontal",
+	"gradient-spread-repeat": "repeat",
 	"magic-wand": "wand-sparkles",
 	"icons-grid": "layout-grid",
 	"stack-bottom": "arrow-down-to-line",
@@ -118,6 +126,27 @@ const names: Record<string, string> = {
 	"boolean-subtract-back": "circle-minus",
 	"boolean-outline": "shapes",
 };
+
+// Compact silhouettes on a 20px grid, drawn for the NorthStar tool shelf.
+// Restrict these to tool imports: nodes and commands can have the same basename.
+const tools: Record<string, string> = {
+	select: `<path stroke-width="1.8" d="M4 1.5v14l4-2.2 3 5.2 3.5-2-3-5.2L16 9Z"/>`,
+	eyedropper: `<path d="m10 6-7.4 7.4L1.5 18.5l5.1-1.1L14 10"/><path fill="currentColor" d="m8.5 4.5 7 7 1-1-2-2 3.3-3.3a2.12 2.12 0 0 0-3-3l-3.3 3.3-2-2Z"/>`,
+	fill: `<path d="m2 11 9-9 7 7a1.6 1.6 0 0 1 0 2.3L11.3 18A1.6 1.6 0 0 1 9 18ZM9 9l8-8"/><path fill="currentColor" stroke="none" d="M2.6 13Q-1.6 19 2.6 19t0-6"/>`,
+	gradient: `<path d="M1.5 4.5h17v11h-17z"/>
+		<g stroke="none" fill="currentColor">
+			<path opacity=".2" d="M5 5h3v10H5z"/>
+			<path opacity=".4" d="M8 5h3v10H8z"/>
+			<path opacity=".6" d="M11 5h3v10h-3z"/>
+			<path opacity=".8" d="M14 5h2v10h-2z"/>
+			<path d="M16 5h2v10h-2z"/>
+		</g>`,
+	pen: `<path d="m2 18 2-9 6.5-2.5 3 3L11 16Zm0 0 6-6"/><circle cx="8.5" cy="11.5" r="1" fill="currentColor"/><path fill="currentColor" d="m11.5 5 3-3L18 5.5l-3 3Z"/>`,
+	freehand: `<path stroke="none" fill="currentColor" d="m1 19 1.8-5.6 3.8 3.8Zm2.8-6.8 9-9 4 4-9 9Zm10-10 .9-.9a1.6 1.6 0 0 1 2.2 0l1.8 1.8a1.6 1.6 0 0 1 0 2.2l-.9.9Z"/>`,
+	text: `<path fill="currentColor" stroke="none" d="M2 2.5h16v5h-1.4Q16 4.3 13 4.3h-1.3v10.2q0 1.6 2.5 1.6v1.4H5.8v-1.4q2.5 0 2.5-1.6V4.3H7q-3 0-3.6 3.2H2Z"/>`,
+	path: `<path d="M4 5c8 0 4 10 12 10"/><path fill="currentColor" d="M1.5 3h4v4h-4zm13 10h4v4h-4z"/>`,
+};
+
 const wordmark = `<svg xmlns="http://www.w3.org/2000/svg" width="236" height="64" viewBox="0 0 236 64">
 	<path d="M5 9 37 19 47 40 35 52 14 42Z" fill="#73e1c1"/>
 	<path d="M6 10 25 29M37 54 49 42" stroke="#263d3d" stroke-width="3"/>
@@ -145,6 +174,11 @@ export function northstarArtwork(): Plugin {
 			if (name.startsWith("graphite-logotype")) return "export default " + JSON.stringify(wordmark);
 			if (name === "empty") return "export default " + JSON.stringify("");
 			const size = id.match(/\/(\d+)x\d+/)?.[1] || "16";
+			if (id.includes("/24x24-tools/") && Object.hasOwn(tools, name)) {
+				const svg = `<svg class="ns-tool ns-tool-${name}" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 20 20"
+					fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${tools[name]}</svg>`;
+				return "export default " + JSON.stringify(svg);
+			}
 			const simple = name.replace(/^(keyboard|text|playback|transformation)-/, "");
 			const fallback = name.startsWith("mouse-hint") ? "mouse" : id.includes("node-") ? "waypoints" : "shapes";
 			const icon = [names[name], name, simple, ...simple.split("-").reverse()].find((part) => icons.has(part)) || fallback;
@@ -160,7 +194,7 @@ export function northstarArtwork(): Plugin {
 				html
 					.replace(/<link [^>]+>/g, "")
 					.replace(/<svg id="loading-outline-replacement"><\/svg>/, wordmark)
-					.replace("</head>", "<style>svg.lucide{fill:none!important}.icon-button.emphasized svg.lucide{color:#222}.disabled svg.lucide{opacity:.5}</style></head>"),
+					.replace("</head>", `<link rel="stylesheet" href="/northstar-chrome.css"></head>`),
 		},
 	};
 }

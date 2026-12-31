@@ -50,26 +50,27 @@ const labels = {
   'browser-full': ['Bộ nhớ trình duyệt đã đầy', 'Browser storage is full'],
 }
 const ui = `<style>
-  :host{display:flex;flex:1;min-height:0;min-width:0;color:#f2f3f4;background:#222;font:13px system-ui,sans-serif}
+  :host{display:flex;flex:1;min-height:0;min-width:0;color:#f5f6f8;background:#24262b;font:13px system-ui,sans-serif}
   section{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
-  header{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 12px;background:#1c2024;border-bottom:1px solid #383e43}
+  header{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:7px 12px;background:#202226;border-bottom:1px solid #40434a}
   header svg{width:24px;height:24px}strong{font-size:15px;letter-spacing:-.3px}
   .name{padding:2px 12px;border-left:1px solid #4c545a;margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:30vw}
-  [role=status]{color:#aab7c2;font-size:12px;margin-right:auto;padding-right:12px}
+  [role=status]{color:#b6c3d2;font-size:12px;margin-right:auto;padding-right:12px}
   [data-state=edited],[data-state=waiting],[data-state=stale],[data-state=pending]{color:#ffd399}
   [data-state=synced],[data-state=local]{color:#96dbbe}
-  button{font:inherit;font-weight:550;cursor:pointer;padding:6px 11px;border:0;border-radius:6px;color:inherit;background:#353c42}
-  button:hover:enabled{background:#475159}button:disabled{opacity:.45;cursor:default}
+  button{font:inherit;font-weight:500;cursor:pointer;padding:6px 10px;border:1px solid #494e58;border-radius:6px;color:inherit;background:#353941}
+  button:hover:enabled{background:#494f5b}button:disabled{opacity:.48;cursor:default}
+  button:focus-visible{outline:2px solid #8ac2ff;outline-offset:1px}
   button[data-action=drafts]{color:#ffd399}
   dialog{background:#252a30;color:inherit;border:1px solid #485059;border-radius:12px;max-width:min(570px,90vw);padding:18px}
   dialog::backdrop{background:#10151a99}
   dialog div{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid #485059}
   dialog span{flex:1;min-width:120px;overflow-wrap:anywhere}dialog>button{margin-top:12px;float:right}
-  button[data-action=save]{color:#102d28;background:#76dfc0}button[data-action=save]:hover:enabled{background:#93edd1}
+  button[data-action=save],.graphics button{color:white;background:#1160cd;border-color:#337cda}
+  button[data-action=save]:hover:enabled,.graphics button:hover:enabled{background:#2975dc}
   iframe:not([hidden]){flex:1;display:block;width:100%;border:0;min-height:0;background:#222}
   .graphics{margin:auto;max-width:30rem;padding:24px;text-align:center;line-height:1.6}
   .graphics h2{font-size:18px;margin:0}.graphics p{color:#ced7dc;margin:8px 0 18px}
-  .graphics button{background:#76dfc0;color:#102d28}
   @media(max-width:720px){header{padding:5px 6px;gap:4px}button{padding:5px 8px}.name{max-width:42vw}[role=status]{flex:1 0 100%;order:2}strong{margin-right:auto}}
 </style><section>
 <header>

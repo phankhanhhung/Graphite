@@ -3,6 +3,7 @@
 
 use crate::EDITOR;
 use crate::MESSAGE_BUFFER;
+#[cfg(not(all(feature = "northstar", target_family = "wasm")))]
 use crate::helpers::request_animation_frame;
 use crate::helpers::run_node_runtime;
 use crate::helpers::set_timeout;
@@ -125,6 +126,9 @@ impl EditorWrapper {
 				return vec![];
 			};
 
+			#[cfg(all(feature = "northstar", target_family = "wasm"))]
+			return crate::frame::dispatch(editor, message.into());
+			#[cfg(not(all(feature = "northstar", target_family = "wasm")))]
 			editor.handle_message(message)
 		});
 
@@ -161,31 +165,34 @@ impl EditorWrapper {
 		self.init_portfolio();
 
 		// Run the node runtime on `requestAnimationFrame`
+		let run_frame = || {
+			wasm_bindgen_futures::spawn_local(run_node_runtime(true));
+
+			wrapper(|wrapper| {
+				// Flush the messages that queued up while the editor was locked before this frame's tick
+				let messages = MESSAGE_BUFFER.take();
+				if !messages.is_empty() {
+					wrapper.dispatch(Message::Batched { messages: messages.into() });
+				}
+				#[cfg(target_family = "wasm")]
+				wrapper.animation_frame(js_sys::Date::now() as u64);
+				#[cfg(all(feature = "northstar", target_family = "wasm"))]
+				crate::frame::present(wrapper);
+			});
+		};
+		#[cfg(all(feature = "northstar", target_family = "wasm"))]
+		crate::frame::start(run_frame);
+		#[cfg(not(all(feature = "northstar", target_family = "wasm")))]
 		{
 			let f = std::rc::Rc::new(RefCell::new(None));
 			let g = f.clone();
-
 			*g.borrow_mut() = Some(Closure::new(move |_timestamp| {
 				if EDITOR_HAS_CRASHED.load(Ordering::SeqCst) {
 					return;
 				}
-
-				wasm_bindgen_futures::spawn_local(run_node_runtime(true));
-
-				wrapper(|wrapper| {
-					// Flush the messages that queued up while the editor was locked before this frame's tick
-					let messages = MESSAGE_BUFFER.take();
-					if !messages.is_empty() {
-						wrapper.dispatch(Message::Batched { messages: messages.into() });
-					}
-					#[cfg(target_family = "wasm")]
-					wrapper.animation_frame(js_sys::Date::now() as u64);
-				});
-
-				// Schedule ourself for another requestAnimationFrame callback
+				run_frame();
 				request_animation_frame(f.borrow().as_ref().unwrap());
 			}));
-
 			request_animation_frame(g.borrow().as_ref().unwrap());
 		}
 
@@ -236,6 +243,20 @@ impl EditorWrapper {
 	#[wasm_bindgen(js_name = northstarNew)]
 	pub fn northstar_new(&self, name: String) {
 		self.dispatch(PortfolioMessage::NewDocumentWithName { name });
+	}
+
+	#[cfg(feature = "northstar")]
+	#[wasm_bindgen(js_name = northstarNavigation)]
+	pub fn northstar_navigation(&self, active: bool) {
+		#[cfg(target_family = "wasm")]
+		crate::frame::hint(self, active);
+	}
+
+	#[cfg(feature = "northstar")]
+	#[wasm_bindgen(js_name = northstarGutterResize)]
+	pub fn northstar_gutter_resize(&self, active: bool) {
+		#[cfg(target_family = "wasm")]
+		crate::frame::resize(active);
 	}
 
 	#[cfg(feature = "northstar")]
