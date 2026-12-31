@@ -68,12 +68,10 @@
 
 		// Double-click resets the two adjacent panels to the default ratio (80:20 near document, otherwise 50:50)
 		const now = Date.now();
-		const isDoubleClick = now - lastGutterClickTime < DOUBLE_CLICK_MILLISECONDS && lastGutterClickTarget === gutter;
+		let dragged = false;
 
-		lastGutterClickTime = now;
-		lastGutterClickTarget = gutter;
-
-		if (isDoubleClick) {
+		const resetSizes = () => {
+			if (!subdivision || !("Split" in subdivision)) return;
 			const children = subdivision.Split.children;
 			const adjacentSum = resolvedSizes[prevIndex] + resolvedSizes[nextIndex];
 
@@ -87,11 +85,7 @@
 			sizeOverrides[prevIndex] = adjacentSum * prevShare;
 			sizeOverrides[nextIndex] = adjacentSum * (1 - prevShare);
 			sizeOverrides = sizeOverrides;
-
-			const allSizes = children.map((child, i) => sizeOverrides[i] ?? child.size);
-			editor.setPanelGroupSizes(new Uint32Array(splitPath), new Float64Array(allSizes));
-			return;
-		}
+		};
 
 		const isHorizontal = horizontal;
 
@@ -108,6 +102,7 @@
 		const mouseStart = isHorizontal ? e.clientX : e.clientY;
 
 		const abortResize = () => {
+			lastGutterClickTarget = undefined;
 			if (pointerCaptureId) gutter.releasePointerCapture(pointerCaptureId);
 			pointerCaptureId = undefined;
 			removeListeners();
@@ -124,6 +119,7 @@
 		const onPointerMove = (e: PointerEvent) => {
 			const mouseCurrent = isHorizontal ? e.clientX : e.clientY;
 			let mouseDelta = mouseStart - mouseCurrent;
+			if (mouseDelta !== 0) dragged = true;
 
 			mouseDelta = Math.max(nextSiblingSize + mouseDelta, MIN_PANEL_SIZE) - nextSiblingSize;
 			mouseDelta = prevSiblingSize - Math.max(prevSiblingSize - mouseDelta, MIN_PANEL_SIZE);
@@ -140,6 +136,12 @@
 			if (pointerCaptureId) gutter.releasePointerCapture(pointerCaptureId);
 			removeListeners();
 			activeResizeCleanup = undefined;
+
+			// Wait until release: even a one-pixel adjustment is a drag, not a second click.
+			const doubleClick = !dragged && now - lastGutterClickTime < DOUBLE_CLICK_MILLISECONDS && lastGutterClickTarget === gutter;
+			lastGutterClickTarget = dragged || doubleClick ? undefined : gutter;
+			lastGutterClickTime = now;
+			if (doubleClick) resetSizes();
 
 			// Persist the resized sizes to the backend
 			if ("Split" in subdivision) {

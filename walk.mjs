@@ -84,6 +84,13 @@ export async function walk({ page, shell }) {
   await shell.shot('node-help')
   const originalWidth = (await frame.locator('.inspector').first().boundingBox()).width
   check('drag the inspector down to 178 px', Math.abs(await sizeDock(page, frame, 178) - 178) < 2)
+  check('a second quick drag does not reset the inspector', Math.abs(await sizeDock(page, frame, 206) - 206) < 2)
+  await sizeDock(page, frame, 205)
+  check('fine adjustments keep the requested width', Math.abs(await sizeDock(page, frame, 203) - 203) < 2)
+  await frame.locator('[data-gutter-horizontal]').first().dblclick()
+  check('double-click still restores the default width', await until(async () =>
+    Math.abs((await frame.locator('.inspector').first().boundingBox()).width - originalWidth) < 2))
+  await sizeDock(page, frame, 178)
   await frame.locator('.inspector').getByText('Tịnh tiến', { exact: true }).first().scrollIntoViewIfNeeded()
   check('Vietnamese labels and coordinate controls fit a narrow dock', (await clipped(frame)).length === 0)
   await shell.shot('narrow')
