@@ -21,6 +21,12 @@ const labels = {
   draftFailed: ['Không giữ được bản nháp trên máy', 'Unable to keep the local draft'],
   leave: ['Bỏ thay đổi chưa lưu và rời bản vẽ?', 'Discard unsaved changes and leave?'],
   failed: ['Không mở được thiết kế', 'Unable to open design'], refused: ['Chưa lưu được. Hãy thử lại.', 'Save failed. Please retry.'],
+  graphics: ['WebGL 2 chưa sẵn sàng', 'WebGL 2 is unavailable'],
+  graphicsHelp: [
+    'Graphite cần WebGL 2 để vẽ. Hãy bật tăng tốc đồ họa nếu có, khởi động lại trình duyệt hoặc mở trên thiết bị hỗ trợ WebGL 2.',
+    'Graphite needs WebGL 2 to draw. Enable graphics acceleration if available, restart the browser or open on a device that supports WebGL 2.',
+  ],
+  retry: ['Thử lại', 'Retry'],
   name: ['Tên tệp không hợp lệ', 'Invalid filename'], cancelled: ['Đã hủy lưu', 'Save cancelled'],
   stale: ['Tệp đã thay đổi. Hãy lưu thành bản mới.', 'File changed elsewhere. Save as a new file.'],
   invalid: ['Tệp Graphite không hợp lệ', 'Invalid Graphite file'], 'read-only': ['Chỉ đọc', 'Read only'],
@@ -45,13 +51,31 @@ const ui = `<style>
   dialog span{flex:1;min-width:120px;overflow-wrap:anywhere}dialog>button{margin-top:12px;float:right}
   button[data-action=save]{color:#102d28;background:#76dfc0}button[data-action=save]:hover:enabled{background:#93edd1}
   iframe{flex:1;display:block;width:100%;border:0;min-height:0;background:#222}
+  .graphics{margin:auto;max-width:30rem;padding:24px;text-align:center;line-height:1.6}
+  .graphics h2{font-size:18px;margin:0}.graphics p{color:#ced7dc;margin:8px 0 18px}
+  .graphics button{background:#76dfc0;color:#102d28}
   @media(max-width:720px){header{padding:5px 6px;gap:4px}button{padding:5px 8px}.name{max-width:42vw}[role=status]{flex:1 0 100%;order:2}strong{margin-right:auto}}
 </style><section>
 <header>
   <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#76dfc0" d="m2 2 15 4 5 10-6 6-10-5z"/><path stroke="#1c2024" stroke-width="1.6" d="m2 2 10 10m5 10 5-5"/><circle cx="12" cy="12" r="2" fill="#1c2024"/></svg>
   <strong>Graphite</strong><span class="name"></span><span role="status"></span>
   <button hidden data-action="drafts"></button><button data-action="new"></button><button data-action="open"></button><button data-action="copy"></button><button data-action="save"></button>
-</header><dialog></dialog></section>`
+</header><div hidden class="graphics"><h2></h2><p></p><button data-action="retry"></button></div><dialog></dialog></section>`
+
+// Safari can return a lost context instead of null. Passing it to the WASM
+// renderer traps in glow when it enumerates extensions, before the editor exists.
+function graphicsReady() {
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const gl = canvas.getContext('webgl2')
+    if (!gl || gl.isContextLost() || !gl.getSupportedExtensions()) return false
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
+    return true
+  } catch {
+    return false
+  }
+}
 
 export default {
   mount(host, target, route) {
@@ -61,6 +85,7 @@ export default {
     const t = key => labels[key][language === 'vi' ? 0 : 1]
     const status = shadow.querySelector('[role=status]')
     const title = shadow.querySelector('.name')
+    const graphics = shadow.querySelector('.graphics')
     const buttons = {}
     for (const button of shadow.querySelectorAll('button')) {
       const action = button.dataset.action
@@ -90,8 +115,13 @@ export default {
       title.title = title.textContent
       status.textContent = t(state)
       status.dataset.state = state
-      buttons.new.disabled = (!s.ready && !s.error) || readOnly
-      buttons.open.disabled = busy(s) || !disk?.pickFile
+      graphics.hidden = state !== 'graphics'
+      if (!graphics.hidden) {
+        graphics.querySelector('h2').textContent = t('graphics')
+        graphics.querySelector('p').textContent = t('graphicsHelp')
+      }
+      buttons.new.disabled = !graphics.hidden || (!s.ready && !s.error) || readOnly
+      buttons.open.disabled = !graphics.hidden || busy(s) || !disk?.pickFile
       buttons.save.disabled = !doc || !s.ready || writing || !!blocked || !disk
       buttons.copy.disabled = !doc || !s.ready || writing || readOnly || !disk
       s.frame.inert = !s.ready || readOnly
@@ -187,6 +217,11 @@ export default {
       show(s)
       try {
         const id = routeId(path)
+        if (!graphicsReady()) {
+          s.error = 'graphics'
+          show(s)
+          return
+        }
         if (id) s.bytes = await s.initial.open(id)
         if (!active(s)) return
         frame.addEventListener('graphite-ready', event => {
@@ -217,6 +252,9 @@ export default {
       }
     }
     const drafts = disk?.held && draftList(host, shadow.querySelector('dialog'), buttons.drafts, t)
+    buttons.retry.onclick = () => {
+      if (current.error === 'graphics' && !current.ready) void start(current.path)
+    }
     buttons.new.onclick = () => current.ready ? current.editor.northstarNew(t('untitled')) : navigation.go('/graphite/new')
     buttons.open.onclick = async () => {
       const s = current

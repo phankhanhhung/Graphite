@@ -19,6 +19,9 @@ export async function walk({ page, shell }) {
   }
   async function open(path) {
     await shell.open(path)
+    return readyFrame()
+  }
+  async function readyFrame() {
     const locator = shell.in('iframe[title="Graphite"]')
     await locator.waitFor()
     const frame = await (await locator.elementHandle()).contentFrame()
@@ -86,6 +89,15 @@ export async function walk({ page, shell }) {
   await shell.shot('narrow')
   const layerName = f => f.locator('[data-layer-name-input]').first()
   check('the default layer label is localized', await layerName(frame).getAttribute('placeholder') === 'Lớp mới')
+  await sizeDock(page, frame, 206)
+  const chain = frame.locator('[data-layer-chain]').first()
+  await language('en')
+  const height = (await chain.boundingBox()).height
+  await language('vi')
+  await frame.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+  check('the icon row keeps its height when the translated name leaves no room for icons',
+    height > 0 && (await chain.boundingBox()).height === height)
+  await sizeDock(page, frame, 178)
   await frame.locator('.layer-name').first().dblclick()
   await layerName(frame).fill('Save')
   await layerName(frame).press('Enter')
@@ -186,4 +198,27 @@ export async function walk({ page, shell }) {
   const bad = drive.put('Broken', file.kind, 'broken')
   await shell.open('/graphite/file-' + bad)
   check('invalid file is refused without writing', await until(() => status('invalid').isVisible()) && drive.text(bad) === 'broken')
+  // A non-null WebGL context with no extensions list traps the renderer in Safari on GPU-less Macs.
+  await page.addInitScript(() => {
+    if (window !== window.top) return
+    const proto = HTMLCanvasElement.prototype
+    const get = proto.getContext
+    proto.getContext = function (type, ...args) {
+      if (type !== 'webgl2') return get.call(this, type, ...args)
+      proto.getContext = get
+      return { isContextLost: () => false, getSupportedExtensions: () => null }
+    }
+  })
+  await shell.open('/graphite/file-' + file.id)
+  await status('graphics').waitFor()
+  await page.locator('.topbar select').first().selectOption('vi')
+  await shell.in('.graphics p').getByText(/tăng tốc đồ họa/).waitFor()
+  check('unavailable graphics blocks writes before starting WASM', await button('save').isDisabled() &&
+    await button('copy').isDisabled() && !await shell.in('iframe').count())
+  await page.locator('.topbar select').first().selectOption('en')
+  await shell.in('.graphics p').getByText(/graphics acceleration/).waitFor()
+  await button('retry').click()
+  const recovered = await readyFrame()
+  check('graphics retry reopens the requested revision without saving', await until(async () => await count(recovered) === 2) &&
+    drive.files().find(f => f.id === file.id)?.revisions === 2)
 }

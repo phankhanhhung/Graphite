@@ -1901,6 +1901,8 @@
 				// Right-aligned, since its share of the row can be a little wider than the whole slots that fit
 				.layer-chain-icons {
 					grid-column: 4;
+					// Hiding the last icon in response to a width change must not resize the observed row again.
+					min-height: 24px;
 					display: flex;
 					align-items: center;
 					justify-content: flex-end;
