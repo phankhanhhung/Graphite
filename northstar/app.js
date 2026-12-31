@@ -28,6 +28,15 @@ const labels = {
     'Graphite needs WebGL 2 to draw. Enable graphics acceleration if available, restart the browser or open on a device that supports WebGL 2.',
   ],
   retry: ['Thử lại', 'Retry'],
+  reading: ['Đang đọc bản vẽ từ Drive…', 'Opening the drawing from Drive…'],
+  retryingRead: ['Đang kết nối lại với Drive…', 'Reconnecting to Drive…'],
+  slowRead: ['Drive đang phản hồi chậm', 'Drive is slow to respond'],
+  slowReadHelp: ['Bạn có thể đợi hoặc thử mở lại cùng tệp. Bản gốc vẫn được giữ nguyên.', 'Wait or retry opening the same file. The original is unchanged.'],
+  offline: ['Mất kết nối với Drive', 'Lost connection to Drive'],
+  unavailable: ['Drive chưa sẵn sàng', 'Drive is unavailable'],
+  readFailed: ['Chưa mở được bản vẽ', 'Could not open the drawing'],
+  readHelp: ['Chưa ghi thay đổi nào vào tệp. Bạn có thể thử lại hoặc mở tệp khác từ Drive.', 'Nothing was written to the file. Retry or open another file from Drive.'],
+  changed: ['Bản vẽ đã thay đổi trong khi mở', 'The drawing changed while opening'],
   download: ['Đã tạm dừng tải Graphite', 'Graphite download paused'],
   part: ['Phần', 'Part'],
   network: ['Kết nối bị gián đoạn', 'Connection interrupted'],
@@ -116,15 +125,19 @@ export default {
       const blocked = design?.blocked
       const writing = doc && s.writes.has(doc.id)
       const readOnly = blocked === 'read-only' || host.entitlements.access() !== 'full'
-      const state = s.error || (!s.presented ? 'loading' : !doc ? 'empty' : writing ? 'saving' : blocked || (!doc.is_saved ? 'edited' :
+      const state = s.read || s.error || (!s.presented ? 'loading' : !doc ? 'empty' : writing ? 'saving' : blocked || (!doc.is_saved ? 'edited' :
         !file ? 'newFile' : file.notTaken ? 'pending' : file.waitingSince != null ? 'waiting' : file.store === 'private' ? 'local' : 'synced'))
       title.textContent = file?.name ?? doc?.name ?? ''
       title.title = title.textContent
       status.textContent = t(state)
       status.dataset.state = state
-      graphics.hidden = state !== 'graphics' && !s.paused
+      const readPanel = s.read && s.read !== 'reading' && s.read !== 'retryingRead'
+      graphics.hidden = state !== 'graphics' && !s.paused && !readPanel
       s.frame.hidden = !!s.paused
-      if (s.paused) {
+      if (readPanel) {
+        graphics.querySelector('h2').textContent = t(s.read)
+        graphics.querySelector('p').textContent = t(s.read === 'slowRead' ? 'slowReadHelp' : 'readHelp')
+      } else if (s.paused) {
         const { part, count, reason } = s.paused
         const message = Object.hasOwn(labels, reason) ? t(reason) : reason
         graphics.querySelector('h2').textContent = t('download')
@@ -134,7 +147,7 @@ export default {
         graphics.querySelector('p').textContent = t('graphicsHelp')
       }
       buttons.new.disabled = !graphics.hidden || (!s.presented && !s.error) || readOnly
-      buttons.open.disabled = !graphics.hidden || busy(s) || !disk?.pickFile
+      buttons.open.disabled = (!graphics.hidden && !readPanel) || busy(s) || !disk?.pickFile
       buttons.save.disabled = !doc || !s.presented || writing || !!blocked || !disk
       buttons.copy.disabled = !doc || !s.presented || writing || readOnly || !disk
       s.frame.inert = !s.presented || readOnly
@@ -218,6 +231,7 @@ export default {
     function dispose(s) {
       if (!s || s.closed) return
       s.closed = true
+      s.reader?.abort()
       s.presentation?.dispose()
       s.unsubscribe?.()
       s.frame.remove()
@@ -235,7 +249,23 @@ export default {
           show(s)
           return
         }
-        if (id) s.bytes = await s.initial.open(id)
+        if (id) {
+          s.reader = new AbortController()
+          try {
+            s.bytes = await s.initial.open(id, s.reader.signal, state => {
+              s.read = state
+              show(s)
+            })
+          } catch (error) {
+            if (!active(s) || error?.code === 'closing') return
+            const code = error?.code
+            s.read = code === 'stale' ? 'changed' : ['offline', 'unavailable', 'invalid', 'not-found', 'read-only'].includes(code) ? code : 'readFailed'
+            show(s)
+            return
+          }
+          s.read = null
+          show(s)
+        }
         if (!active(s)) return
         frame.addEventListener('graphite-download-paused', event => {
           if (!active(s) || s.ready || s.paused) return
@@ -282,6 +312,10 @@ export default {
     }
     const drafts = disk?.held && draftList(host, shadow.querySelector('dialog'), buttons.drafts, t)
     buttons.retry.onclick = () => {
+      if (active(current) && current.read && !graphics.hidden) {
+        void start(current.path)
+        return
+      }
       if (active(current) && current.paused) {
         const { retry } = current.paused
         current.paused = null
@@ -293,7 +327,7 @@ export default {
       if (current.error === 'graphics' && !current.ready) void start(current.path)
     }
     window.addEventListener('online', () => {
-      if (current?.paused?.reason === 'network') buttons.retry.click()
+      if (current?.paused?.reason === 'network' || current?.read === 'offline') buttons.retry.click()
     }, { signal })
     buttons.new.onclick = () => current.ready ? current.editor.northstarNew(t('untitled')) : navigation.go('/graphite/new')
     buttons.open.onclick = async () => {
