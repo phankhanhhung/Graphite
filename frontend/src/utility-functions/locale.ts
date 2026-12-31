@@ -9,6 +9,13 @@ function vietnamese(source: string): string {
 	if (!source) return source;
 	const direct = labels.get(source);
 	if (direct) return direct;
+	// Rust doc comments may be wrapped to different widths by the node macro.
+	if (source.includes("\n") || source.includes("  ")) {
+		const paragraph = labels.get(source.replace(/\s+/g, " ").trim());
+		if (paragraph) return paragraph;
+		const blocks = source.split("\n\n");
+		if (blocks.length > 1) return blocks.map(vietnamese).join("\n\n");
+	}
 	const namedNode = /^(.+?) (\(.*\))$/.exec(source);
 	if (namedNode && labels.has(namedNode[1])) return labels.get(namedNode[1]) + " " + namedNode[2];
 	const numbered = /^(Page|Artboard|Untitled Layer|Untitled Document|Layer|Frame|Input|Output|Stop|Point) (\d+)$/.exec(source);
@@ -59,7 +66,9 @@ export function setLocale(editor: EditorWrapper, language: string) {
 	const vi = language === "vi";
 	document.documentElement.lang = vi ? "vi" : "en";
 	translate.set(vi ? vietnamese : english);
-	editor.northstarLabels(vi ? JSON.stringify(dictionary) : "{}");
+	// The graph renderer only draws single-line names. Keep documentation in JS.
+	const names = vi ? Object.fromEntries([...labels].filter(([name]) => name.length < 80 && !name.includes("\n"))) : {};
+	editor.northstarLabels(JSON.stringify(names));
 }
 
 function fold(text: string): string {
