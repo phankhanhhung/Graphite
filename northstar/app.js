@@ -1,0 +1,263 @@
+import html from './engine-html.js'
+import { Design, pathFor, routeId } from './drive.js'
+import { draftList, keepDrafts } from './drafts.js'
+
+const base = new URL('./engine/', import.meta.url).href.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
+const srcdoc = html.replace('<head>', '<head><base href="' + base + '">')
+const labels = {
+  new: ['Mới', 'New'], open: ['Mở từ Drive', 'Open from Drive'], save: ['Lưu', 'Save'], copy: ['Lưu thành…', 'Save as…'],
+  untitled: ['Thiết kế mới', 'New design'], loading: ['Đang mở…', 'Opening…'], saving: ['Đang lưu…', 'Saving…'],
+  empty: ['Chưa mở thiết kế', 'No design open'], newFile: ['Chưa lưu vào Drive', 'Not saved to Drive'],
+  edited: ['Có thay đổi chưa lưu', 'Unsaved changes'], synced: ['Đã lưu trên Drive', 'Saved on Drive'],
+  local: ['Đã lưu trên máy', 'Saved on this device'], waiting: ['Đã lưu trên máy, chờ đồng bộ', 'Saved locally, sync pending'],
+  pending: ['Drive chưa nhận tệp, bản trên máy vẫn còn', 'Drive refused the file, local copy retained'],
+  drafts: ['Bản nháp', 'Drafts'], recover: ['Lưu bản sao…', 'Save a copy…'], discard: ['Xóa', 'Delete'],
+  confirm: ['Xóa vĩnh viễn bản nháp này?', 'Permanently delete this draft?'], close: ['Đóng', 'Close'],
+  kept: ['Đã giữ bản nháp trên máy này', 'Draft saved on this device'],
+  draftFailed: ['Không giữ được bản nháp trên máy', 'Unable to keep the local draft'],
+  leave: ['Bỏ thay đổi chưa lưu và rời bản vẽ?', 'Discard unsaved changes and leave?'],
+  failed: ['Không mở được thiết kế', 'Unable to open design'], refused: ['Chưa lưu được. Hãy thử lại.', 'Save failed. Please retry.'],
+  name: ['Tên tệp không hợp lệ', 'Invalid filename'], cancelled: ['Đã hủy lưu', 'Save cancelled'],
+  stale: ['Tệp đã thay đổi. Hãy lưu thành bản mới.', 'File changed elsewhere. Save as a new file.'],
+  invalid: ['Tệp Graphite không hợp lệ', 'Invalid Graphite file'], 'read-only': ['Chỉ đọc', 'Read only'],
+  'not-found': ['Không tìm thấy tệp', 'File not found'], 'no-room': ['Drive đã đầy', 'Drive is full'],
+  'browser-full': ['Bộ nhớ trình duyệt đã đầy', 'Browser storage is full'],
+}
+const ui = `<style>
+  :host{display:flex;flex:1;min-height:0;min-width:0;color:#f2f3f4;background:#222;font:13px system-ui,sans-serif}
+  section{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
+  header{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:6px 12px;background:#1c2024;border-bottom:1px solid #383e43}
+  header svg{width:24px;height:24px}strong{font-size:15px;letter-spacing:-.3px}
+  .name{padding:2px 12px;border-left:1px solid #4c545a;margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:30vw}
+  [role=status]{color:#aab7c2;font-size:12px;margin-right:auto;padding-right:12px}
+  [data-state=edited],[data-state=waiting],[data-state=stale],[data-state=pending]{color:#ffd399}
+  [data-state=synced],[data-state=local]{color:#96dbbe}
+  button{font:inherit;font-weight:550;cursor:pointer;padding:6px 11px;border:0;border-radius:6px;color:inherit;background:#353c42}
+  button:hover:enabled{background:#475159}button:disabled{opacity:.45;cursor:default}
+  button[data-action=drafts]{color:#ffd399}
+  dialog{background:#252a30;color:inherit;border:1px solid #485059;border-radius:12px;max-width:min(570px,90vw);padding:18px}
+  dialog::backdrop{background:#10151a99}
+  dialog div{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid #485059}
+  dialog span{flex:1;min-width:120px;overflow-wrap:anywhere}dialog>button{margin-top:12px;float:right}
+  button[data-action=save]{color:#102d28;background:#76dfc0}button[data-action=save]:hover:enabled{background:#93edd1}
+  iframe{flex:1;display:block;width:100%;border:0;min-height:0;background:#222}
+  @media(max-width:720px){header{padding:5px 6px;gap:4px}button{padding:5px 8px}.name{max-width:42vw}[role=status]{flex:1 0 100%;order:2}strong{margin-right:auto}}
+</style><section>
+<header>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#76dfc0" d="m2 2 15 4 5 10-6 6-10-5z"/><path stroke="#1c2024" stroke-width="1.6" d="m2 2 10 10m5 10 5-5"/><circle cx="12" cy="12" r="2" fill="#1c2024"/></svg>
+  <strong>Graphite</strong><span class="name"></span><span role="status"></span>
+  <button hidden data-action="drafts"></button><button data-action="new"></button><button data-action="open"></button><button data-action="copy"></button><button data-action="save"></button>
+</header><dialog></dialog></section>`
+
+export default {
+  mount(host, target, route) {
+    const shadow = target.attachShadow({ mode: 'open' })
+    shadow.innerHTML = ui
+    const t = key => labels[key][host.locale?.startsWith('vi') ? 0 : 1]
+    const status = shadow.querySelector('[role=status]')
+    const title = shadow.querySelector('.name')
+    const buttons = {}
+    for (const button of shadow.querySelectorAll('button')) {
+      const action = button.dataset.action
+      buttons[action] = button
+      button.textContent = t(action)
+    }
+    const { disk, navigation, signal } = host
+    let current
+    const active = s => current === s && !signal.aborted && !s.closed
+    const dirty = s => s.docs.some(doc => !doc.is_saved && s.touched.has(doc.id))
+    const busy = s => s.writes.size > 0
+    const linkFor = (s, id) => {
+      if (!s.links.has(id)) s.links.set(id, new Design(host))
+      return s.links.get(id)
+    }
+    function show(s) {
+      if (!active(s)) return
+      const doc = s.doc
+      const design = doc && linkFor(s, doc.id)
+      const file = design?.file
+      const blocked = design?.blocked
+      const writing = doc && s.writes.has(doc.id)
+      const readOnly = blocked === 'read-only' || host.entitlements.access() !== 'full'
+      const state = s.error || (!s.ready ? 'loading' : !doc ? 'empty' : writing ? 'saving' : blocked || (!doc.is_saved ? 'edited' :
+        !file ? 'newFile' : file.notTaken ? 'pending' : file.waitingSince != null ? 'waiting' : file.store === 'private' ? 'local' : 'synced'))
+      title.textContent = file?.name ?? doc?.name ?? ''
+      title.title = title.textContent
+      status.textContent = t(state)
+      status.dataset.state = state
+      buttons.new.disabled = (!s.ready && !s.error) || readOnly
+      buttons.open.disabled = busy(s) || !disk?.pickFile
+      buttons.save.disabled = !doc || !s.ready || writing || !!blocked || !disk
+      buttons.copy.disabled = !doc || !s.ready || writing || readOnly || !disk
+      s.frame.inert = !s.ready || readOnly
+    }
+    function report(s, error, fallback) {
+      if (!active(s)) return
+      s.error = Object.hasOwn(labels, error?.code) ? error.code : fallback
+      show(s)
+      host.notify({ level: 'error', message: t(s.error) })
+    }
+
+    async function save(s, data) {
+      const id = data.document_id
+      const design = s.links.get(id)
+      let error
+      try {
+        if (!s.ready || !design || !s.docs.some(doc => doc.id === id)) throw Error('Unknown document')
+        if (design.blocked === 'read-only') throw Object.assign(Error(), { code: 'read-only' })
+        const bytes = new Uint8Array(data.content)
+        let destination
+        if (!design.file || data.save_as) {
+          const name = (design.file?.name ?? data.name.replace(/\.graphite$/i, '')) || t('untitled')
+          destination = disk.pickPlace ? await disk.pickPlace(name) : { name }
+          if (!destination) {
+            error = ''
+            return
+          }
+        }
+        if (!active(s)) return
+        const saved = await design.write(bytes, destination)
+        if (!active(s)) return
+        if (s.doc?.id === id) address(s, pathFor(saved.id))
+      } catch (reason) {
+        report(s, reason, 'refused')
+        error = t(s.error || 'refused')
+      } finally {
+        if (active(s)) s.editor.northstarSaveResult(id, error)
+      }
+    }
+    function address(s, path) {
+      if (path === s.path) return
+      s.path = path
+      navigation.go(path, { replace: true })
+    }
+    function ready(s, { editor, portfolio }) {
+      if (!active(s) || s.editor) return
+      s.editor = editor
+      s.unsubscribe = portfolio.subscribe(state => {
+        if (!active(s)) return
+        s.docs = state.documents
+        const doc = s.docs[state.activeDocumentIndex]
+        if (!s.ready) {
+          if (!doc || state.loadingDocuments.has(doc.id)) return
+          // Only the launch document can claim the file. No keyboard, mouse or
+          // drop input is allowed into the frame until its decode has completed.
+          if (s.initial.file && doc.name !== s.initial.file.name) {
+            report(s, null, 'invalid')
+            return
+          }
+          clearTimeout(s.timeout)
+          s.links.set(doc.id, s.initial)
+          s.ready = true
+        }
+        if (s.doc?.id !== doc?.id) {
+          s.error = null
+          const file = doc && linkFor(s, doc.id).file
+          if (s.doc) address(s, file ? pathFor(file.id) : '/graphite/new')
+        }
+        s.doc = doc
+        if (doc && (state.layerStructure.length || s.links.get(doc.id)?.file)) s.touched.add(doc.id)
+        for (const d of s.docs) linkFor(s, d.id)
+        for (const id of s.links.keys()) if (!s.docs.some(d => d.id === id) && !s.writes.has(id)) s.links.delete(id)
+        show(s)
+      })
+      if (s.initial.file) editor.ingestPicked(s.initial.file.name + '.graphite', '', s.bytes, 'Open')
+      else editor.northstarNew(t('untitled'))
+      s.bytes = null
+    }
+    function dispose(s) {
+      if (!s || s.closed) return
+      s.closed = true
+      clearTimeout(s.timeout)
+      s.unsubscribe?.()
+      s.frame.remove()
+    }
+    async function start(path) {
+      dispose(current)
+      const frame = document.createElement('iframe')
+      frame.title = 'Graphite'
+      const s = current = { path, frame, initial: new Design(host), links: new Map(), writes: new Map(), docs: [], touched: new Set(), snapshots: new Map() }
+      show(s)
+      try {
+        const id = routeId(path)
+        if (id) s.bytes = await s.initial.open(id)
+        if (!active(s)) return
+        frame.addEventListener('graphite-ready', event => {
+          setTimeout(() => ready(s, event.detail), 0)
+        }, { once: true })
+        frame.addEventListener('graphite-save', event => {
+          if (!active(s)) return
+          const id = event.detail.document_id
+          if (s.closing) {
+            s.snapshots.get(id)?.(event.detail.content)
+            return
+          }
+          s.error = null
+          const writing = save(s, event.detail)
+          s.writes.set(id, writing)
+          show(s)
+          writing.finally(() => {
+            if (s.writes.get(id) === writing) s.writes.delete(id)
+            show(s)
+          })
+        })
+        frame.srcdoc = srcdoc
+        shadow.querySelector('section').append(frame)
+        s.timeout = setTimeout(() => { if (!s.ready) report(s, null, 'failed') }, 60000)
+      } catch (error) {
+        report(s, error, 'failed')
+      }
+    }
+    if (disk?.held) draftList(host, shadow.querySelector('dialog'), buttons.drafts, t)
+    buttons.new.onclick = () => current.ready ? current.editor.northstarNew(t('untitled')) : navigation.go('/graphite/new')
+    buttons.open.onclick = async () => {
+      const s = current
+      try {
+        const file = await disk.pickFile()
+        if (file && active(s)) navigation.go(pathFor(file.id))
+      } catch (error) { report(s, error, 'failed') }
+    }
+    buttons.save.onclick = () => current.editor.northstarSave(false)
+    buttons.copy.onclick = () => current.editor.northstarSave(true)
+    window.addEventListener('keydown', event => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 's') return
+      event.preventDefault()
+      if (!event.repeat) (event.shiftKey ? buttons.copy : buttons.save).click()
+    }, { signal })
+    window.addEventListener('beforeunload', event => {
+      if (dirty(current) || busy(current)) {
+        event.preventDefault()
+        event.returnValue = true
+      }
+    }, { signal })
+    const stop = disk?.watch(change => {
+      if (!current) return
+      for (const design of new Set([current.initial, ...current.links.values()])) design.observe(change)
+      show(current)
+    })
+    const close = () => {
+      stop?.()
+      dispose(current)
+      shadow.replaceChildren()
+    }
+    signal.addEventListener('abort', close, { once: true })
+    void start(route.path)
+    return {
+      navigate({ path }) {
+        if (path === current.path) return
+        if (busy(current) || (dirty(current) && !window.confirm(t('leave')))) {
+          navigation.go(current.path, { replace: true })
+          return
+        }
+        void start(path)
+      },
+      async unmount() {
+        const s = current
+        s.frame.inert = true
+        await Promise.allSettled(s.writes.values())
+        if (active(s) && s.ready && disk?.held && dirty(s)) await keepDrafts(host, s, t)
+        close()
+      },
+    }
+  },
+}

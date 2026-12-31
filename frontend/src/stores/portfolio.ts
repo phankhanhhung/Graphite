@@ -111,7 +111,7 @@ export function createPortfolioStore(subscriptions: SubscriptionsRouter, editor:
 
 	subscriptions.subscribeFrontendMessage("TriggerFetchAndOpenDocument", async (data) => {
 		try {
-			const url = new URL(`demo-artwork/${data.filename}`, document.location.href);
+			const url = new URL(`demo-artwork/${data.filename}`, document.baseURI);
 			const response = await fetch(url);
 			editor.ingestPicked(data.filename, "", await response.bytes(), "OpenUnique");
 		} catch {
@@ -129,6 +129,10 @@ export function createPortfolioStore(subscriptions: SubscriptionsRouter, editor:
 	});
 
 	subscriptions.subscribeFrontendMessage("TriggerSaveDocument", (data) => {
+		if (import.meta.env.MODE === "northstar") {
+			window.frameElement?.dispatchEvent(new CustomEvent("graphite-save", { detail: data }));
+			return;
+		}
 		downloadFile(data.name, data.content);
 	});
 

@@ -14,3 +14,7 @@ flamegraph.svg
 .DS_Store
 .nvim.lua
 /.devcontainer/devcontainer-lock.json
+/dist/
+/dist-remote/
+/node_modules/
+/.northstar/

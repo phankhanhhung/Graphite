@@ -68,6 +68,10 @@ impl EditorWrapper {
 		let location = web_sys::window().expect("No global `window` exists").location();
 		let url = format!("{}{}", location.origin().unwrap_or_default(), location.pathname().unwrap_or_default());
 
+		// Drive owns persistence. Never enumerate or prune another session's origin-wide working copies.
+		#[cfg(feature = "northstar")]
+		let storage = std::sync::Arc::new(HashMapResourceStorage::new());
+		#[cfg(not(feature = "northstar"))]
 		let storage: std::sync::Arc<dyn ResourceStorage> = match OpfsResourceStorage::load("resources").await {
 			Ok(storage) => std::sync::Arc::new(storage),
 			Err(error) => {
@@ -76,6 +80,9 @@ impl EditorWrapper {
 			}
 		};
 
+		#[cfg(feature = "northstar")]
+		let document_store = std::sync::Arc::new(editor::document_store::MemoryStore::default());
+		#[cfg(not(feature = "northstar"))]
 		let document_store = std::sync::Arc::new(editor::document_store::OpfsStore::new("documents"));
 		let (editor, runtime) = Builder::new()
 			.with_editor(
@@ -215,6 +222,37 @@ impl EditorWrapper {
 	#[wasm_bindgen(js_name = inDevelopmentMode)]
 	pub fn in_development_mode(&self) -> bool {
 		cfg!(debug_assertions)
+	}
+
+	#[cfg(feature = "northstar")]
+	#[wasm_bindgen(js_name = northstarNew)]
+	pub fn northstar_new(&self, name: String) {
+		self.dispatch(PortfolioMessage::NewDocumentWithName { name });
+	}
+
+	#[cfg(feature = "northstar")]
+	#[wasm_bindgen(js_name = northstarSave)]
+	pub fn northstar_save(&self, save_as: bool) {
+		self.dispatch(if save_as { DocumentMessage::SaveDocumentAs } else { DocumentMessage::SaveDocument });
+	}
+
+	#[cfg(feature = "northstar")]
+	#[wasm_bindgen(js_name = northstarSnapshot)]
+	pub fn northstar_snapshot(&self, id: u64) {
+		self.dispatch(PortfolioMessage::DocumentPassMessage {
+			document_id: DocumentId(id),
+			message: DocumentMessage::SaveDocument,
+		});
+	}
+
+	#[cfg(feature = "northstar")]
+	#[wasm_bindgen(js_name = northstarSaveResult)]
+	pub fn northstar_save_result(&self, id: u64, error: Option<String>) {
+		let message = match error {
+			Some(error) => DocumentMessage::SaveEndedWithoutFile { error: (!error.is_empty()).then_some(error) },
+			None => DocumentMessage::SavedDocument { path: None },
+		};
+		self.dispatch(PortfolioMessage::DocumentPassMessage { document_id: DocumentId(id), message });
 	}
 
 	/// Load persisted browser storage state.

@@ -1,0 +1,30 @@
+# Graphite for NorthStar
+
+This preview embeds the Graphite web editor in its own frame. Home supplies the session, locale, file picker, permissions and Drive API. The editor menus are in English. The Drive controls support Vietnamese and English.
+
+## Build
+
+Use Node 22 or newer, Rust with the `wasm32-unknown-unknown` target, the wasm-bindgen CLI matching Cargo.lock, cargo-about and NorthStar CLI. This checkout was tested with Node 24, Rust nightly, wasm-bindgen 0.2.129 and cargo-about 0.9.2. Start with a clean clone without the separately licensed official branding directory. The integration uses Lucide icons and an independent label. Third-party notices are packaged with the editor.
+
+```sh
+npm ci
+npm ci --prefix frontend --include=dev
+npm test
+ns build
+ns walk --shell <test-shell-folder> --shots <output-folder>
+npm run dev -- --shell <test-shell-folder> --drive <drive-repo-folder>
+```
+
+Use an unpacked NorthStar test shell with a built Home. The optional Drive repo needs its own built version and local components. The preview uses a private browser disk on port 4517. Use the same origin to reopen files. The shell test uses a simulated company Drive. For a cross-app test, pass both built apps, Drive components and `northstar/drive-walk.mjs` to the test shell's `runWalk`, with Drive as the starting app.
+
+`npm run build:remote` builds the engine and wrapper. The CLI assembles the version in `dist/version`. For frontend-only development after a full build, set `NORTHSTAR_FRONTEND_ONLY=1` before `ns build`. Set `NORTHSTAR_GRAPHITE=1` for Svelte checks inside frontend.
+
+## File handling
+
+- Home routes are `/graphite`, `/graphite/new` and `/graphite/file-<id>`. Graphite is included with `drive.files` in CORE. The file kind is `northstar.graphite.design`.
+- Press M and drag to draw a rectangle. Ctrl+S or File → Save writes the active tab's native .graphite bytes through Home. Save As creates a fresh file. A failed, incomplete or conflicting save leaves the original intact.
+- An outstanding sync is shown separately from a confirmed Drive write. Keep the tab open until saving finishes. The private disk stays in the current browser.
+- On an in-app switch to another Home app, the integration attempts to keep edited drawings on that account's local disk through `disk.held`. The Drafts button restores a separate copy. Closing the browser, a crash or unavailable local storage may prevent recovery. Save explicitly before leaving.
+- The engine uses WebGL 2. Its working set stays in memory. The embedded build omits the upstream service worker and shared browser session restoration.
+
+Publish the remote version and register its manifest with the gateway before enabling it. Existing Drive access and restrictions apply.

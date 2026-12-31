@@ -1,0 +1,23 @@
+{
+  "name": "northstar-graphite",
+  "private": true,
+  "version": "0.1.1",
+  "type": "module",
+  "northstar": {
+    "app": "northstar.graphite",
+    "manifest": "manifest.json",
+    "built": "app.js"
+  },
+  "scripts": {
+    "build:remote": "node northstar/build.mjs",
+    "build": "npm run build:remote",
+    "dev": "node northstar/preview.mjs",
+    "test": "node --test northstar/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "lucide-static": "1.98.0"
+  }
+}

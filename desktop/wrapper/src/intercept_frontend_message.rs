@@ -29,6 +29,7 @@ pub(super) fn intercept_frontend_message(dispatcher: &mut DesktopWrapperMessageD
 			folder,
 			filters,
 			content,
+			..
 		} => {
 			let content = content.into_vec();
 			if let Some(path) = path {

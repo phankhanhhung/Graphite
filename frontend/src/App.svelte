@@ -21,7 +21,7 @@
 			const wrapper = await initWasm();
 
 			// Register the service worker, except in dev mode
-			if (!import.meta.env.DEV && "serviceWorker" in navigator) registerServiceWorker();
+			if (import.meta.env.MODE !== "northstar" && !import.meta.env.DEV && "serviceWorker" in navigator) registerServiceWorker();
 
 			for (const [name, f] of Object.entries(wrapper)) {
 				if (name.startsWith("__node_registry") || name.startsWith("__migration_registry")) f();
@@ -44,8 +44,10 @@
 			document.querySelector("[data-loading-screen]")?.remove();
 		}
 
-		await loadDemoArtwork(editor);
-		joinSessionFromUrl(editor);
+		if (import.meta.env.MODE !== "northstar") {
+			await loadDemoArtwork(editor);
+			joinSessionFromUrl(editor);
+		}
 	});
 
 	onDestroy(() => {

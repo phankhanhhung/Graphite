@@ -89,7 +89,7 @@ export function createDialogStore(subscriptions: SubscriptionsRouter, editor: Ed
 		let licenseText = `Content was not able to load. Please check your network connection and try again.\n\nOr visit ${BACKUP_URL} for the license notices.`;
 
 		try {
-			const response = await fetch("/third-party-licenses.txt");
+			const response = await fetch(new URL("third-party-licenses.txt", document.baseURI));
 			if (response.ok && response.headers.get("Content-Type")?.includes("text/plain")) licenseText = await response.text();
 		} catch {
 			// Do nothing on network error

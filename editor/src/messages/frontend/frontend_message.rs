@@ -78,6 +78,8 @@ pub enum FrontendMessage {
 	},
 	TriggerSaveDocument {
 		document_id: DocumentId,
+		#[cfg(feature = "northstar")]
+		save_as: bool,
 		name: String,
 		path: Option<PathBuf>,
 		folder: Option<PathBuf>,

@@ -1,6 +1,6 @@
 import type { PortfolioStore } from "/src/stores/portfolio";
 import type { SubscriptionsRouter } from "/src/subscriptions-router";
-import { saveEditorPreferences, loadEditorPreferences, writePersistedState, readPersistedState } from "/src/utility-functions/persistence";
+import { saveEditorPreferences, loadEditorPreferences, writePersistedState, readPersistedState, emptyPersistedState } from "/src/utility-functions/persistence";
 import type { EditorWrapper } from "/wrapper/pkg/graphite_wasm_wrapper";
 
 let subscriptionsRouter: SubscriptionsRouter | undefined = undefined;
@@ -28,14 +28,20 @@ export function createPersistenceManager(subscriptions: SubscriptionsRouter, edi
 
 	subscriptions.subscribeFrontendMessage("TriggerLoadPreferences", () => enqueue(() => loadEditorPreferences(editor)));
 
-	subscriptions.subscribeFrontendMessage("TriggerPersistenceWriteState", (data) => enqueue(() => writePersistedState(data.state, writtenDocuments)));
-
-	subscriptions.subscribeFrontendMessage("TriggerPersistenceReadState", () => enqueue(() => readPersistedState(editor)));
+	if (import.meta.env.MODE === "northstar") {
+		subscriptions.subscribeFrontendMessage("TriggerPersistenceWriteState", () => {});
+		subscriptions.subscribeFrontendMessage("TriggerPersistenceReadState", () => enqueue(async () => editor.loadPersistedState(emptyPersistedState())));
+	} else {
+		subscriptions.subscribeFrontendMessage("TriggerPersistenceWriteState", (data) => enqueue(() => writePersistedState(data.state, writtenDocuments)));
+		subscriptions.subscribeFrontendMessage("TriggerPersistenceReadState", () => enqueue(() => readPersistedState(editor)));
+	}
 
 	subscriptions.subscribeFrontendMessage("TriggerReloadPage", () => enqueue(async () => window.location.reload()));
 
 	subscriptions.subscribeFrontendMessage("TriggerOpenLaunchDocuments", async () => {
-		// TODO: Could be used to load documents from URL params or similar on launch
+		if (import.meta.env.MODE === "northstar") {
+			window.frameElement?.dispatchEvent(new CustomEvent("graphite-ready", { detail: { editor, portfolio } }));
+		}
 	});
 }
 

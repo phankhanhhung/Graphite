@@ -1410,6 +1410,8 @@ impl MessageHandler<DocumentMessage, DocumentMessageContext<'_>> for DocumentMes
 
 				// Saved as a `.gsd` container under the `.graphite` extension
 				let name = format!("{}.{FILE_EXTENSION}", self.name.clone());
+				#[cfg(feature = "northstar")]
+				let save_as = matches!(message, DocumentMessage::SaveDocumentAs);
 
 				// A document opened from a `.gsd` file is saved back under the `.graphite` extension
 				let path = match message {
@@ -1472,6 +1474,8 @@ impl MessageHandler<DocumentMessage, DocumentMessageContext<'_>> for DocumentMes
 
 					let save = Message::Frontend(FrontendMessage::TriggerSaveDocument {
 						document_id,
+						#[cfg(feature = "northstar")]
+						save_as,
 						name,
 						path,
 						folder,
@@ -1485,8 +1489,11 @@ impl MessageHandler<DocumentMessage, DocumentMessageContext<'_>> for DocumentMes
 
 					let to_document = |message| Message::from(PortfolioMessage::DocumentPassMessage { document_id, message });
 					let left_part_out = (!is_whole).then(|| to_document(DocumentMessage::SaveLeftPartOut));
-					// The desktop reports back once the file is written, but the web isn't told how its download went
-					let saved = is_web.then(|| to_document(DocumentMessage::SavedDocument { path: None }));
+					// Drive acknowledges the write asynchronously. Never replace a complete file with a partial recovery export.
+					if cfg!(feature = "northstar") && !is_whole {
+						return to_document(DocumentMessage::SaveEndedWithoutFile { error: Some("Incomplete export. Drive was left unchanged.".into()) });
+					}
+					let saved = (is_web && !cfg!(feature = "northstar")).then(|| to_document(DocumentMessage::SavedDocument { path: None }));
 					Message::Batched {
 						messages: left_part_out.into_iter().chain([save]).chain(saved).collect(),
 					}

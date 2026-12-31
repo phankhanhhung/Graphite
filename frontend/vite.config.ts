@@ -5,16 +5,28 @@ import path from "path";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig, normalizePath } from "vite";
 import type { PluginOption } from "vite";
+// eslint-disable-next-line no-restricted-imports -- Vite loads its config before the app's root imports are available.
+import { northstarArtwork } from "./vite.northstar";
 
 const projectRootDir = path.resolve(__dirname);
+const embedded = process.env.NORTHSTAR_GRAPHITE === "1";
 
 // https://vitejs.dev/config/
 export default defineConfig({
-	plugins: [svelteGlobalStyles(), webkitUserSelectPrefix(), svelte(), wasmEditorReload(), loadingScreen(), staticAssets(), thirdPartyLicenses(), wasmSize(), wasmSplitting(), serviceWorker()],
+	plugins: [
+		svelteGlobalStyles(),
+		webkitUserSelectPrefix(),
+		svelte(),
+		wasmEditorReload(),
+		...(embedded ? [northstarArtwork()] : [loadingScreen(), staticAssets(), thirdPartyLicenses()]),
+		wasmSize(),
+		wasmSplitting(),
+		!embedded && serviceWorker(),
+	],
 	// Default for the dev server, where the `wasmSize` plugin doesn't override this
-	define: { __WASM_SIZE__: "0" },
+	define: { __WASM_SIZE__: "0", ...(embedded ? { __LOADING_STROKES__: JSON.stringify("") } : {}) },
 	resolve: {
-		alias: [{ find: /\/..\/branding\/(.*\.svg)/, replacement: path.resolve(projectRootDir, "../branding", "$1?raw") }],
+		alias: embedded ? [] : [{ find: /\/..\/branding\/(.*\.svg)/, replacement: path.resolve(projectRootDir, "../branding", "$1?raw") }],
 	},
 	server: {
 		port: 8080,

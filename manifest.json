@@ -1,0 +1,22 @@
+{
+  "id": "northstar.graphite",
+  "version": "0.1.1",
+  "displayName": "Graphite",
+  "trust": "native",
+  "packaging": "remote",
+  "runtime": "dom",
+  "entry": { "module": "northstar.graphite/0.1.1/app.js" },
+  "requires": { "features": ["drive.files"] },
+  "capabilities": ["resource.read", "resource.write"],
+  "contributes": {
+    "routes": ["/graphite", "/graphite/:item"],
+    "files": [{
+      "kind": "northstar.graphite.design",
+      "extension": ".graphite",
+      "open": "/graphite/file-:id",
+      "new": "/graphite/new",
+      "label": { "vi": "Thiết kế Graphite", "en": "Graphite design" },
+      "newLabel": { "vi": "Thiết kế Graphite mới", "en": "New Graphite design" }
+    }]
+  }
+}

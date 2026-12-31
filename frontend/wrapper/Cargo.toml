@@ -11,6 +11,7 @@ publish.workspace = true
 readme = "./README.md"
 
 [features]
+northstar = ["editor/northstar"]
 default = ["web"]
 web = ["editor/wasm"]
 

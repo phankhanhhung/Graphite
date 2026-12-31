@@ -3,7 +3,7 @@ import type { DocumentInfo, EditorWrapper, PersistedState } from "/wrapper/pkg/g
 const PERSISTENCE_DB = "graphite";
 const PERSISTENCE_STORE = "store";
 
-function emptyPersistedState(): PersistedState {
+export function emptyPersistedState(): PersistedState {
 	// eslint-disable-next-line camelcase
 	return { documents: [], current_document: undefined, workspace_layout: undefined, opening_document: undefined, crashed_documents: [] };
 }

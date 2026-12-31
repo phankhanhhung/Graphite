@@ -1,0 +1,41 @@
+import { execFileSync } from 'node:child_process'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+process.chdir(fileURLToPath(new URL('../', import.meta.url)))
+const run = (program, args, options) => execFileSync(program, args, { stdio: 'inherit', ...options })
+const read = path => readFileSync(path, 'utf8')
+if (!existsSync('frontend/node_modules/vite') || !existsSync('node_modules/lucide-static')) {
+  throw Error('Run npm ci and npm ci --prefix frontend --include=dev first')
+}
+const wasm = 'frontend/wrapper/pkg/graphite_wasm_wrapper'
+if (existsSync('branding')) throw Error('Use a clean checkout without the official branding directory')
+if (!process.argv.includes('--frontend-only') && process.env.NORTHSTAR_FRONTEND_ONLY !== '1') {
+  const target = resolve(process.env.CARGO_TARGET_DIR || 'target')
+  run('cargo', ['build', '--locked', '--release', '--lib', '--package', 'graphite-wasm-wrapper', '--features', 'northstar', '--target', 'wasm32-unknown-unknown'])
+  run('wasm-bindgen', ['--target', 'web', '--out-name', 'graphite_wasm_wrapper', '--out-dir', 'frontend/wrapper/pkg',
+    resolve(target, 'wasm32-unknown-unknown/release/graphite_wasm_wrapper.wasm'), '--no-demangle'])
+  run('cargo', ['run', '--locked', '-p', 'third-party-licenses'])
+}
+if (!read(wasm + '.d.ts').includes('northstarSnapshot(')) throw Error('Build WASM with the northstar feature first')
+
+const out = resolve('dist-remote')
+rmSync(out, { recursive: true, force: true })
+mkdirSync(out)
+run(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--base', './', '--mode', 'northstar', '--outDir', resolve(out, 'engine'), '--emptyOutDir'], {
+  cwd: 'frontend',
+  env: { ...process.env, NORTHSTAR_GRAPHITE: '1', SPLIT_WASM: '1' },
+})
+// The shell serves assets at versioned paths. Embed the HTML so no document
+// navigation, service worker or global stylesheet can take over Home.
+const html = read(out + '/engine/index.html')
+writeFileSync(out + '/engine-html.js', 'export default ' + JSON.stringify(html) + '\n')
+rmSync(out + '/engine/index.html')
+for (const file of ['app.js', 'drive.js', 'drafts.js']) cpSync('northstar/' + file, out + '/' + file)
+cpSync('demo-artwork', out + '/engine/demo-artwork', { recursive: true })
+writeFileSync(out + '/engine/third-party-licenses.txt', [
+  'Graphite • https://github.com/GraphiteEditor/Graphite • Modified for NorthStar',
+  read('LICENSE-MIT'), read('LICENSE-APACHE'), 'Lucide', read('node_modules/lucide-static/LICENSE'),
+  read('frontend/third-party-licenses.txt'),
+].join('\n\n'))
