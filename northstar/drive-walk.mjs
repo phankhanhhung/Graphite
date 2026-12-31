@@ -41,8 +41,25 @@ export async function walk({ page, shell }) {
   await row.waitFor()
   shell.check('Drive displays the file type', (await row.innerText()).includes('Thiết kế Graphite'))
   await shell.shot('list')
-  await row.locator('button.drive-name').click()
-  frame = await openFrame()
+  // A single failed request used to leave a saved drawing stuck on the startup screen.
+  const requests = new Map()
+  const wasm = /\/graphite_wasm_wrapper_bg-[^/]+-part\d+\.wasm$/
+  const interrupt = async route => {
+    const url = route.request().url()
+    requests.set(url, (requests.get(url) ?? 0) + 1)
+    if (url.endsWith('-part1.wasm') && requests.get(url) === 1) return route.abort('failed')
+    return route.fallback()
+  }
+  await page.route(wasm, interrupt)
+  try {
+    await row.locator('button.drive-name').click()
+    frame = await openFrame()
+  } finally {
+    await page.unroute(wasm, interrupt)
+  }
+  shell.check('reopening retries only the interrupted WASM part', requests.size > 1 &&
+    [...requests].some(([url, count]) => url.endsWith('-part1.wasm') && count === 2) &&
+    [...requests].every(([url, count]) => url.endsWith('-part1.wasm') || count === 1))
   shell.check('Drive opens the original layer', await shell.until(async () => await frame.locator('[data-layer]').count() === 1))
   await shell.shot('from-drive')
   await shell.open('/drive')

@@ -1,3 +1,4 @@
+import { cachedWasm, downloadError, loadWasmParts, withProgress } from "/src/utility-functions/wasm-parts";
 import init from "/wrapper/pkg/graphite_wasm_wrapper";
 import wasmBinaryUrl from "/wrapper/pkg/graphite_wasm_wrapper_bg.wasm?url";
 
@@ -33,56 +34,28 @@ export function resetWasmStack() {
 async function loadWasm() {
 	if (__WASM_PART_COUNT__ <= 1 && __WASM_SIZE__ === 0) return init();
 
-	const partUrls = __WASM_PART_COUNT__ <= 1 ? [wasmBinaryUrl] : Array.from({ length: __WASM_PART_COUNT__ }, (_, index) => wasmBinaryUrl.replace(/\.wasm$/, `-part${index}.wasm`));
-	// Read the parts straight from the service worker's precache when it has them
-	const partResponses = (await cachedParts(partUrls)) || downloadParts(partUrls);
+	// Preserve streaming compilation for builds that ship a single file.
+	if (__WASM_PART_COUNT__ <= 1) {
+		const cached = await cachedWasm(wasmBinaryUrl);
+		const response = cached ?? (await fetch(wasmBinaryUrl));
+		if (!response.ok) throw downloadError(response);
+		const progress = cached ? undefined : showDownloadProgress();
+		let loaded = 0;
+		const stream = progress
+			? withProgress(response, (bytes) => {
+					loaded += bytes;
+					progress(Math.min(loaded / __WASM_SIZE__, 1));
+				})
+			: response;
+		// eslint-disable-next-line camelcase
+		return init({ module_or_path: stream });
+	}
 
-	// eslint-disable-next-line camelcase
-	if (partResponses.length === 1) return init({ module_or_path: await partResponses[0] });
-
-	// Rejoin the parts and hand them to wasm-bindgen as a single response, with the MIME type needed for streaming compilation
-	const parts = await Promise.all(partResponses.map(async (response) => (await response).blob()));
+	const urls = Array.from({ length: __WASM_PART_COUNT__ }, (_, index) => wasmBinaryUrl.replace(/\.wasm$/, `-part${index}.wasm`));
+	const parts = await loadWasmParts(urls, __WASM_SIZE__, __WASM_PART_SIZE__, showDownloadProgress());
 	const joined = new Response(new Blob(parts), { headers: { "Content-Type": "application/wasm" } });
 	// eslint-disable-next-line camelcase
 	return init({ module_or_path: joined });
-}
-
-async function cachedParts(urls: string[]): Promise<Response[] | undefined> {
-	try {
-		const responses = await Promise.all(urls.map((url) => caches.match(url)));
-		if (responses.every((response): response is Response => response !== undefined)) return responses;
-	} catch {
-		// Cache Storage is unavailable, such as in some private windows
-	}
-	return undefined;
-}
-
-function downloadParts(urls: string[]): Promise<Response>[] {
-	const trackProgress = trackDownloadProgress();
-
-	return urls.map(async (url) => {
-		const response = await fetch(url);
-		if (!response.ok) throw new Error(`The editor download failed (HTTP ${response.status}). Reload the page to try again.`, { cause: response });
-		return trackProgress(response);
-	});
-}
-
-function trackDownloadProgress(): (response: Response) => Response {
-	let loadedBytes = 0;
-	const updateProgress = showDownloadProgress();
-
-	return (response) => {
-		if (!response.body) return response;
-
-		const counter = new TransformStream<Uint8Array, Uint8Array>({
-			transform(chunk, controller) {
-				loadedBytes += chunk.byteLength;
-				updateProgress?.(Math.min(loadedBytes / __WASM_SIZE__, 1));
-				controller.enqueue(chunk);
-			},
-		});
-		return new Response(response.body.pipeThrough(counter), { status: response.status, statusText: response.statusText, headers: response.headers });
-	};
 }
 
 function showDownloadProgress(): ((progress: number) => void) | undefined {

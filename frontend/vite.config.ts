@@ -251,7 +251,7 @@ function wasmSplitting(): PluginOption {
 			}
 
 			// Bake the part count into the bundle so `initWasm()` knows how many parts to fetch and rejoin
-			return { define: { __WASM_PART_COUNT__: String(partCount) } };
+			return { define: { __WASM_PART_COUNT__: String(partCount), __WASM_PART_SIZE__: String(PART_SIZE) } };
 		},
 		// Synchronous so it completes before the `serviceWorker` plugin's `writeBundle` collects the precache manifest
 		writeBundle(options) {

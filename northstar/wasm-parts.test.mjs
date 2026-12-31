@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { setImmediate as settle } from 'node:timers/promises'
+import { loadWasmParts } from '../frontend/src/utility-functions/wasm-parts.ts'
+
+const ok = () => new Response('abc')
+const stalled = signal => new Promise((_, reject) => {
+  signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+})
+
+function network(t, respond) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, { cache, signal }) => {
+    calls.push([url, cache])
+    return respond(url, signal, calls.length)
+  })
+  const advance = async ms => {
+    await settle()
+    t.mock.timers.tick(ms)
+    await settle()
+  }
+  return { calls, advance }
+}
+
+test('a broken stream and a truncated last part recover in order without double-counting bytes', async t => {
+  const { calls, advance } = network(t, (url, signal, n) => {
+    if (url === 'first') return ok()
+    if (url === 'middle' && n <= 3) {
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('de'))
+          setImmediate(() => controller.error(new TypeError('connection reset')))
+        },
+      }))
+    }
+    return new Response(url === 'middle' ? 'def' : n <= 3 ? 'g' : 'gh')
+  })
+  const progress = []
+  const result = loadWasmParts(['first', 'middle', 'last'], 8, 3, p => progress.push(p))
+  await settle()
+  await advance(499)
+  assert.equal(calls.length, 3)
+  assert.equal(progress.at(-1), 6 / 8)
+  await advance(1)
+  assert.equal(await new Blob(await result).text(), 'abcdefgh')
+  assert.deepEqual(calls.filter(([, cache]) => cache === 'reload').map(([url]) => url).sort(), ['last', 'middle'])
+  assert.equal(calls.length, 5)
+  assert.ok(progress.every((p, i) => p > (progress[i - 1] ?? 0) && p <= 1))
+  assert.equal(progress.at(-1), 1)
+})
+
+test('reuse the complete cached part and bypass the cache for a partial one', async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'caches')
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'caches', original)
+    else delete globalThis.caches
+  })
+  globalThis.caches = { match: async url => new Response(url === 'first' ? 'ab' : 'de') }
+  const { calls } = network(t, ok)
+  const parts = await loadWasmParts(['first', 'last'], 5, 3)
+  assert.equal(await new Blob(parts).text(), 'abcde')
+  assert.deepEqual(calls, [['first', 'reload']])
+})
+
+test('connection loss retries only three times with backoff, then reports failure', async t => {
+  const { calls, advance } = network(t, () => { throw new TypeError('offline') })
+  const rejected = assert.rejects(loadWasmParts(['a'], 3, 3), /offline/)
+  for (const [i, delay] of [500, 1500, 3000].entries()) {
+    await advance(delay - 1)
+    assert.equal(calls.length, i + 1)
+    await advance(1)
+  }
+  await rejected
+  assert.equal(calls.length, 4)
+})
+
+test('a stalled request is aborted after 12 idle seconds and retried', async t => {
+  let first
+  const { calls, advance } = network(t, (url, signal, n) => {
+    if (n > 1) return ok()
+    first = signal
+    return stalled(signal)
+  })
+  const result = loadWasmParts(['a'], 3, 3)
+  await advance(11999)
+  assert.equal(first.aborted, false)
+  await advance(1)
+  assert.equal(first.aborted, true)
+  await advance(500)
+  assert.equal((await result)[0].size, 3)
+  assert.equal(calls.length, 2)
+})
+
+test('retry a temporary server error', async t => {
+  const { calls, advance } = network(t, (_, signal, n) => n === 1 ? new Response(null, { status: 503 }) : ok())
+  const result = loadWasmParts(['a'], 3, 3)
+  await advance(500)
+  assert.equal(await (await result)[0].text(), 'abc')
+  assert.deepEqual(calls, [['a', 'default'], ['a', 'reload']])
+})
+
+for (const status of [403, 404, 503]) {
+  const headers = status === 503 ? { 'Retry-After': '60' } : {}
+  test(`stop on HTTP ${status}${status === 503 ? ' with Retry-After' : ''} and cancel siblings`, async t => {
+    let other
+    const { calls } = network(t, (url, signal) => {
+      if (url === 'missing') return new Response(null, { status, headers })
+      other = signal
+      return stalled(signal)
+    })
+    await assert.rejects(loadWasmParts(['pending', 'missing'], 6, 3), new RegExp('HTTP ' + status))
+    assert.equal(other.aborted, true)
+    assert.equal(calls.length, 2)
+  })
+}

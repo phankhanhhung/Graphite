@@ -21,6 +21,8 @@ Use an unpacked NorthStar test shell with a built Home. The optional Drive repo 
 
 `npm run build:remote` builds the engine and wrapper. The CLI assembles the version in `dist/version`. For frontend-only development after a full build, set `NORTHSTAR_FRONTEND_ONLY=1` before `ns build`. Set `NORTHSTAR_GRAPHITE=1` for Svelte checks inside frontend.
 
+In split builds, each WebAssembly download is checked against its expected byte length. An interrupted, incomplete or stalled part (12 seconds without progress) gets up to three retries after 0.5, 1.5 and 3 seconds. Completed parts stay in memory. The editor starts only after all parts arrive in order and WebAssembly initializes successfully.
+
 ## File handling
 
 - Home routes are `/graphite`, `/graphite/new` and `/graphite/file-<id>`. Graphite is included with `drive.files` in CORE. The file kind is `northstar.graphite.design`.

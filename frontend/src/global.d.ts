@@ -7,6 +7,7 @@ interface Window {
 
 // Build-time constants injected by plugins in `vite.config.ts`
 declare const __WASM_PART_COUNT__: number;
+declare const __WASM_PART_SIZE__: number;
 declare const __WASM_SIZE__: number;
 declare const __LOADING_STROKES__: string;
 
