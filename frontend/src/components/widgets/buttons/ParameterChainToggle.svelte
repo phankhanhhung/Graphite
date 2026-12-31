@@ -1,5 +1,6 @@
 <script lang="ts">
 	import TextLabel from "/src/components/widgets/labels/TextLabel.svelte";
+	import { translate } from "/src/utility-functions/locale";
 	import type { ActionShortcut } from "/wrapper/pkg/graphite_wasm_wrapper";
 
 	// Content
@@ -14,7 +15,7 @@
 </script>
 
 <TextLabel class="parameter-chain-toggle" classes={{ expanded }} {tooltipLabel} {tooltipDescription} {tooltipShortcut} on:click={action}>
-	<span class="name">{name}</span>
+	<span class="name">{$translate(name)}</span>
 	<span class="marker">{expanded ? " [−]" : " [+]"}</span>
 </TextLabel>
 

@@ -5,6 +5,7 @@
 	import ShortcutLabel from "/src/components/widgets/labels/ShortcutLabel.svelte";
 	import TextLabel from "/src/components/widgets/labels/TextLabel.svelte";
 	import type { TooltipStore } from "/src/stores/tooltip";
+	import { translate } from "/src/utility-functions/locale";
 	import { parseMarkdown } from "/src/utility-functions/markdown";
 	import type { LabeledShortcut } from "/wrapper/pkg/graphite_wasm_wrapper";
 
@@ -16,8 +17,8 @@
 	let self: FloatingMenu | undefined;
 
 	$: element = given ? undefined : $tooltip.element;
-	$: label = parseMarkdown((given?.label || element?.getAttribute("data-tooltip-label"))?.trim());
-	$: description = parseMarkdown((given?.description || element?.getAttribute("data-tooltip-description"))?.trim());
+	$: label = parseMarkdown($translate((given?.label || element?.getAttribute("data-tooltip-label"))?.trim() ?? ""));
+	$: description = parseMarkdown($translate((given?.description || element?.getAttribute("data-tooltip-description"))?.trim() ?? ""));
 	$: code = parseMarkdown((given?.code || element?.getAttribute("data-tooltip-code"))?.trim());
 	$: shortcutJSON = element?.getAttribute("data-tooltip-shortcut")?.trim();
 	// A given tooltip stands below its bounds from their left, or above them where there's no room below, rather than clearing the pointer below it

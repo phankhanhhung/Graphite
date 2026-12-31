@@ -3,6 +3,7 @@
 	import Editor from "/src/components/Editor.svelte";
 	import { createSubscriptionsRouter } from "/src/subscriptions-router";
 	import type { MessageName, SubscriptionsRouter } from "/src/subscriptions-router";
+	import { translate } from "/src/utility-functions/locale";
 	import { joinSessionFromUrl, loadDemoArtwork } from "/src/utility-functions/network";
 	import { operatingSystem } from "/src/utility-functions/platform";
 	import { registerServiceWorker } from "/src/utility-functions/service-worker";
@@ -57,8 +58,8 @@
 
 {#if startupError !== undefined}
 	<div class="startup-error" role="alert">
-		<h1>Graphite Had Trouble Starting</h1>
-		<p>{startupError}</p>
+		<h1>{$translate("Graphite Had Trouble Starting")}</h1>
+		<p>{$translate(startupError)}</p>
 	</div>
 {:else if subscriptions !== undefined && editor !== undefined}
 	<Editor {subscriptions} {editor} />

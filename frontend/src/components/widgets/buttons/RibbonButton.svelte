@@ -8,6 +8,7 @@
 	import TextLabel from "/src/components/widgets/labels/TextLabel.svelte";
 	import type { IconName } from "/src/icons";
 	import { dragOut } from "/src/utility-functions/drag-out";
+	import { translate } from "/src/utility-functions/locale";
 	import { layoutRibbon } from "/src/utility-functions/ribbon-layout";
 	import type { RibbonPanelLayout } from "/src/utility-functions/ribbon-layout";
 	import type { EditorWrapper, MenuListEntry, RibbonPanel } from "/wrapper/pkg/graphite_wasm_wrapper";
@@ -67,7 +68,7 @@
 
 	<FloatingMenu {open} on:open={({ detail }) => (open = detail)} type="Popover" direction="Right" scrollableY={true} {highestTop} hoverTransferDelay={HOVER_TRANSFER_DELAY}>
 		<LayoutRow class="ribbon">
-			<TextLabel class="ribbon-title" bold={true}>{label}</TextLabel>
+			<TextLabel class="ribbon-title" bold={true}>{$translate(label)}</TextLabel>
 			<LayoutCol class="ribbon-lines">
 				{#each lines as line}
 					<LayoutRow class="ribbon-line">
@@ -91,7 +92,7 @@
 															{#if entry.icon}
 																<IconLabel icon={entry.icon} />
 															{/if}
-															<TextLabel>{entry.label}</TextLabel>
+															<TextLabel>{$translate(entry.label)}</TextLabel>
 														</button>
 													{/each}
 												</div>
@@ -99,7 +100,7 @@
 										</div>
 									{/each}
 								</LayoutRow>
-								<TextLabel class="ribbon-panel-label">{panel.label}</TextLabel>
+								<TextLabel class="ribbon-panel-label">{$translate(panel.label)}</TextLabel>
 							</LayoutCol>
 						{/each}
 					</LayoutRow>

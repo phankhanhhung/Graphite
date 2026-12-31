@@ -68,8 +68,9 @@ export function draftList(host, dialog, toggle, t) {
       dialog.append(row)
     }
     dialog.append(button('close', () => dialog.close()))
-    dialog.showModal()
+    if (!dialog.open) dialog.showModal()
   }
   toggle.onclick = () => refresh(true).catch(report)
   refresh().catch(report)
+  return () => refresh(dialog.open).catch(report)
 }

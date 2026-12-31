@@ -92,7 +92,8 @@ function showDownloadProgress(): ((progress: number) => void) | undefined {
 	if (!screen || !label) return;
 
 	// The strokes ship in this bundle, so the initial HTML only needs the sketch and the three looping contours.
-	screen.setAttribute("aria-label", "Downloading Graphite");
+	const vi = document.documentElement.lang === "vi";
+	screen.setAttribute("aria-label", vi ? "Đang tải Graphite" : "Downloading Graphite");
 	screen.setAttribute("aria-valuenow", "0");
 	label.textContent = "0%";
 	const animate = strokes && !matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -131,8 +132,8 @@ function showDownloadProgress(): ((progress: number) => void) | undefined {
 			// Never hold up initialization to finish an animation.
 			if (frame !== undefined) cancelAnimationFrame(frame);
 			strokes?.style.setProperty("--loading-progress", "1");
-			label.textContent = "Starting…";
-			screen.setAttribute("aria-label", "Starting Graphite");
+			label.textContent = vi ? "Đang khởi động…" : "Starting…";
+			screen.setAttribute("aria-label", vi ? "Đang khởi động Graphite" : "Starting Graphite");
 			screen.removeAttribute("aria-valuenow");
 			return;
 		}

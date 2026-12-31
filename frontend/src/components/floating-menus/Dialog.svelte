@@ -9,6 +9,7 @@
 	import WidgetLayout from "/src/components/widgets/WidgetLayout.svelte";
 	import type { DialogStore } from "/src/stores/dialog";
 	import { crashReportUrl } from "/src/utility-functions/crash-report";
+	import { translate } from "/src/utility-functions/locale";
 	import { wipeDocuments } from "/src/utility-functions/persistence";
 
 	const dialog = getContext<DialogStore>("dialog");
@@ -29,7 +30,7 @@
 		{#if $dialog.icon}
 			<IconLabel icon={$dialog.icon} />
 		{/if}
-		<TextLabel>{$dialog.title}</TextLabel>
+		<TextLabel>{$translate($dialog.title)}</TextLabel>
 	</LayoutRow>
 	<LayoutRow class={`content ${$dialog.title === "Demo Artwork" ? "center" : "" /* TODO: Replace this with a less hacky approach that's compatible with localization/translation */}`}>
 		<LayoutCol class="column-1">
@@ -38,8 +39,8 @@
 			{/if}
 			{#if $dialog.panicDetails}
 				<div class="widget-layout details">
-					<div class="widget-span row"><TextLabel bold={true}>The editor crashed — sorry about that</TextLabel></div>
-					<div class="widget-span row"><TextLabel>Please report this by filing an issue on GitHub:</TextLabel></div>
+					<div class="widget-span row"><TextLabel bold={true}>{$translate("The editor crashed — sorry about that")}</TextLabel></div>
+					<div class="widget-span row"><TextLabel>{$translate("Please report this by filing an issue on GitHub:")}</TextLabel></div>
 					<div class="widget-span row">
 						<TextButton
 							label="Report Bug"
@@ -49,7 +50,9 @@
 							action={() => window.open(crashReportUrl($dialog.panicDetails), "_blank")}
 						/>
 					</div>
-					<div class="widget-span row"><TextLabel multiline={true}>Reload the editor to continue. If this occurs<br />immediately on repeated reloads, clear storage:</TextLabel></div>
+					<div class="widget-span row">
+						<TextLabel multiline={true}>{$translate("Reload the editor to continue. If this occurs")}<br />{$translate("immediately on repeated reloads, clear storage:")}</TextLabel>
+					</div>
 					<div class="widget-span row">
 						<TextButton
 							label="Clear Saved Documents"

@@ -6,6 +6,7 @@
 	import TextLabel from "/src/components/widgets/labels/TextLabel.svelte";
 	import WidgetLayout from "/src/components/widgets/WidgetLayout.svelte";
 	import { welcomeScreenButtonsLayout } from "/src/stores/portfolio";
+	import { translate } from "/src/utility-functions/locale";
 	import type { EditorWrapper } from "/wrapper/pkg/graphite_wasm_wrapper";
 
 	const editor = getContext<EditorWrapper>("editor");
@@ -54,9 +55,9 @@
 	<LayoutCol class="bottom-message">
 		{#if new Date() < new Date(2026, 10, 1)}
 			<TextLabel italic={true} disabled={true}>
-				May 2026 release — <a href="https://youtube.com/watch?v=U3E-sWo2H_M" target="_blank">What's new? (video)</a>
-				— Note: Some nodes are renamed; Some older documents may render differently and require manual fixes.
-				<a href="https://57130155.graphite.pages.dev/" target="_blank">Need the old version?</a>
+				{$translate("May 2026 release")} — <a href="https://youtube.com/watch?v=U3E-sWo2H_M" target="_blank">{$translate("What's new? (video)")}</a>
+				— {$translate("Note: Some nodes are renamed; Some older documents may render differently and require manual fixes.")}
+				<a href="https://57130155.graphite.pages.dev/" target="_blank">{$translate("Need the old version?")}</a>
 			</TextLabel>
 		{/if}
 	</LayoutCol>

@@ -53,7 +53,8 @@ export default {
   mount(host, target, route) {
     const shadow = target.attachShadow({ mode: 'open' })
     shadow.innerHTML = ui
-    const t = key => labels[key][host.locale?.startsWith('vi') ? 0 : 1]
+    let language = host.locale?.startsWith('vi') ? 'vi' : 'en'
+    const t = key => labels[key][language === 'vi' ? 0 : 1]
     const status = shadow.querySelector('[role=status]')
     const title = shadow.querySelector('.name')
     const buttons = {}
@@ -131,9 +132,11 @@ export default {
       s.path = path
       navigation.go(path, { replace: true })
     }
-    function ready(s, { editor, portfolio }) {
+    function ready(s, { editor, portfolio, setLocale }) {
       if (!active(s) || s.editor) return
       s.editor = editor
+      s.setLocale = setLocale
+      setLocale(language)
       s.unsubscribe = portfolio.subscribe(state => {
         if (!active(s)) return
         s.docs = state.documents
@@ -201,14 +204,15 @@ export default {
             show(s)
           })
         })
-        frame.srcdoc = srcdoc
+        const source = srcdoc.replace('<html>', '<html lang="' + language + '">')
+        frame.srcdoc = language === 'vi' ? source.replace('Starting Graphite', 'Đang khởi động Graphite').replace('Starting…', 'Đang khởi động…') : source
         shadow.querySelector('section').append(frame)
         s.timeout = setTimeout(() => { if (!s.ready) report(s, null, 'failed') }, 60000)
       } catch (error) {
         report(s, error, 'failed')
       }
     }
-    if (disk?.held) draftList(host, shadow.querySelector('dialog'), buttons.drafts, t)
+    const drafts = disk?.held && draftList(host, shadow.querySelector('dialog'), buttons.drafts, t)
     buttons.new.onclick = () => current.ready ? current.editor.northstarNew(t('untitled')) : navigation.go('/graphite/new')
     buttons.open.onclick = async () => {
       const s = current
@@ -243,6 +247,13 @@ export default {
     signal.addEventListener('abort', close, { once: true })
     void start(route.path)
     return {
+      setLocale(locale) {
+        language = locale.startsWith('vi') ? 'vi' : 'en'
+        for (const [action, button] of Object.entries(buttons)) button.textContent = t(action)
+        drafts?.()
+        current.setLocale?.(language)
+        show(current)
+      },
       navigate({ path }) {
         if (path === current.path) return
         if (busy(current) || (dirty(current) && !window.confirm(t('leave')))) {

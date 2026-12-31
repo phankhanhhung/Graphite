@@ -3,6 +3,7 @@
 	import IconLabel from "/src/components/widgets/labels/IconLabel.svelte";
 	import TextLabel from "/src/components/widgets/labels/TextLabel.svelte";
 	import type { IconName } from "/src/icons";
+	import { translate } from "/src/utility-functions/locale";
 	import { operatingSystem } from "/src/utility-functions/platform";
 	import type { ActionShortcut, Key, LabeledShortcut, MouseMotion } from "/wrapper/pkg/graphite_wasm_wrapper";
 
@@ -111,7 +112,7 @@
 			<div class="key-label">
 				{#each group as item}
 					{#if "label" in item && item.label}
-						<TextLabel>{item.label}</TextLabel>
+						<TextLabel>{$translate(item.label)}</TextLabel>
 					{:else if "icon" in item && item.icon}
 						<IconLabel icon={item.icon} />
 					{/if}

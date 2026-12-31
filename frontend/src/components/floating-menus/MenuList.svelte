@@ -15,6 +15,7 @@
 	import { menuBarKeyboardLeads, menuOpenedByArrowKeys } from "/src/stores/dropdown-menus";
 	import type { MenuSearchReply, MenuSearchStore } from "/src/stores/menu-search";
 	import { targetIsTextField } from "/src/utility-functions/input";
+	import { translate, menuMatches } from "/src/utility-functions/locale";
 	import type { EditorWrapper, LayoutTarget, MenuListEntry, MenuDirection, MenuSearchResult } from "/wrapper/pkg/graphite_wasm_wrapper";
 
 	// What a menu tells the menu it's nested in about a key that needs more than this menu to handle
@@ -128,7 +129,7 @@
 	$: watchActiveEntry(activeEntry, entriesHash);
 	$: watchPreviewedEntry(holdsValue && open ? (pointerLed && hovered) || highlighted : undefined);
 	$: requestSearch(search, open, entriesHash);
-	$: receiveSearchResults($menuSearch);
+	$: receiveSearchResults($menuSearch, $translate);
 
 	$: virtualScrollingEntryHeight = virtualScrolling ? ENTRY_HEIGHT : 0;
 	// A search finds entries at every depth, listed by how well they match with the submenus they're in as a breadcrumb, rather than the menu's own sections
@@ -278,7 +279,7 @@
 	}
 
 	// Shows the backend's reply to this menu's search, unless more has been typed since it was asked for
-	function receiveSearchResults(reply: MenuSearchReply | undefined) {
+	function receiveSearchResults(reply: MenuSearchReply | undefined, t: (label: string) => string) {
 		if (!reply || !open || reply.widgetId !== widgetId || reply.search !== search || reply.search !== requestedSearch) return;
 
 		const sameMenu = reply.valuePath.length === parentsValuePath.length && reply.valuePath.every((value, index) => value === parentsValuePath[index]);
@@ -296,7 +297,7 @@
 			}
 			return level.get(value);
 		};
-		searchResults = reply.results.flatMap((result) => resolveSearchResult(result, entryAtLevel) || []);
+		searchResults = menuMatches(reactiveEntries, search, reply.results, t).flatMap((result) => resolveSearchResult(result, entryAtLevel) || []);
 	}
 
 	// The entry a search result's values lead to from the top of this menu, with the labels of the submenus on the way
@@ -872,7 +873,7 @@
 					{/if}
 
 					{#if breadcrumb.length > 0}
-						<TextLabel class="entry-breadcrumb">{breadcrumb.join(" › ")} ›</TextLabel>
+						<TextLabel class="entry-breadcrumb">{breadcrumb.map($translate).join(" › ")} ›</TextLabel>
 					{/if}
 
 					<TextLabel
@@ -884,10 +885,10 @@
 						}}
 						styles={entry.font ? { "font-family": `"${entry.value}", "Source Sans Pro"` } : {}}
 					>
-						{#if searchResult}
+						{#if searchResult && (entry.font || $translate(entry.label) === entry.label)}
 							{#each searchMatchRuns(entry.label, searchResult.labelMatches) as run, runIndex (runIndex)}<span class:search-match={run.matched}>{run.text}</span>{/each}
 						{:else}
-							{entry.label}
+							{entry.font ? entry.label : $translate(entry.label)}
 						{/if}
 					</TextLabel>
 
@@ -899,7 +900,7 @@
 					{:else if entry.tooltipShortcut?.shortcut.length}
 						<ShortcutLabel shortcut={entry.tooltipShortcut} />
 					{:else if entry.annotation}
-						<TextLabel class="entry-annotation">{entry.annotation}</TextLabel>
+						<TextLabel class="entry-annotation">{$translate(entry.annotation)}</TextLabel>
 					{/if}
 
 					{#if entry.children?.length}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { translate } from "/src/utility-functions/locale";
 	import type { ActionShortcut } from "/wrapper/pkg/graphite_wasm_wrapper";
 
 	let className = "";
@@ -34,7 +35,7 @@
 		<div class="fill" class:indeterminate={clampedFraction === undefined} style:width={clampedFraction === undefined ? undefined : `${clampedFraction * 100}%`}></div>
 	</div>
 	{#if label}
-		<span class="label">{label}</span>
+		<span class="label">{$translate(label)}</span>
 	{/if}
 </div>
 

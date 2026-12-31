@@ -3,6 +3,7 @@
 	import LayoutRow from "/src/components/layout/LayoutRow.svelte";
 	import IconLabel from "/src/components/widgets/labels/IconLabel.svelte";
 	import TextLabel from "/src/components/widgets/labels/TextLabel.svelte";
+	import { translate } from "/src/utility-functions/locale";
 	import { widgetSizingStyles } from "/src/utility-functions/widgets";
 	import type { RadioEntryData, WidgetSizing } from "/wrapper/pkg/graphite_wasm_wrapper";
 
@@ -39,7 +40,7 @@
 				<IconLabel icon={entry.icon} />
 			{/if}
 			{#if entry.label}
-				<TextLabel>{entry.label}</TextLabel>
+				<TextLabel>{$translate(entry.label)}</TextLabel>
 			{/if}
 		</button>
 	{/each}

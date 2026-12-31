@@ -8,6 +8,7 @@
 	import TextLabel from "/src/components/widgets/labels/TextLabel.svelte";
 	import type { HistoryStore } from "/src/stores/history";
 	import type { PortfolioStore } from "/src/stores/portfolio";
+	import { historyLabel, translate } from "/src/utility-functions/locale";
 	import type { EditorWrapper } from "/wrapper/pkg/graphite_wasm_wrapper";
 
 	const editor = getContext<EditorWrapper>("editor");
@@ -40,8 +41,8 @@
 		return `${n} ${n === 1 ? one : many}`;
 	}
 
-	function authorLabel(row: { author: string; mine: boolean }): string {
-		return row.mine ? `${row.author} (you)` : row.author;
+	function authorLabel(row: { author: string; mine: boolean }, you: string): string {
+		return row.mine ? `${row.author} (${you})` : row.author;
 	}
 
 	let renamingId: string | undefined = undefined;
@@ -97,14 +98,14 @@
 					>{#if $history.collaborating}<span class="dot hollow" style:border-color={row.color}></span>{/if}</span
 				>
 				<div class="text">
-					<span class="label">{row.label || (row.open ? "In Progress" : "Waiting to Enter History")}</span>
+					<span class="label">{historyLabel(row.label || (row.open ? "In Progress" : "Waiting to Enter History"), $translate)}</span>
 					<span class="meta">
-						{#if $history.collaborating}<span class="author" class:anonymous={row.anonymous}>{authorLabel(row)}</span> ·{/if}
-						{count(row.ops, "change", "changes")}
-						{#if $history.collaborating}· {row.open ? "in progress" : "not yet in history"}{/if}
+						{#if $history.collaborating}<span class="author" class:anonymous={row.anonymous}>{authorLabel(row, $translate("you"))}</span> ·{/if}
+						{$translate(count(row.ops, "change", "changes"))}
+						{#if $history.collaborating}· {$translate(row.open ? "in progress" : "not yet in history")}{/if}
 					</span>
 					{#if pendingHead && index === 0}
-						<span class="tags"><span class="marker">Current</span></span>
+						<span class="tags"><span class="marker">{$translate("Current")}</span></span>
 					{/if}
 				</div>
 			</div>
@@ -140,25 +141,25 @@
 						<span class="editing" data-row-control use:focusInput on:focusout={() => (renamingId = undefined)}>
 							<TextInput
 								value={row.named ? row.label : ""}
-								placeholder={row.label}
+								placeholder={row.named ? row.label : historyLabel(row.label, $translate)}
 								tooltipLabel="Step Name"
 								tooltipDescription="Replaces the automatically generated name. Leave it empty to go back to that name."
 								on:commitText={({ detail }) => commitName(row.id, detail)}
 							/>
 						</span>
 					{:else}
-						<span class="label" class:named={row.named}>{row.label}</span>
+						<span class="label" class:named={row.named}>{row.named ? row.label : historyLabel(row.label, $translate)}</span>
 					{/if}
 					<span class="meta">
-						{#if $history.collaborating || !row.mine}<span class="author" class:anonymous={row.anonymous}>{authorLabel(row)}</span> ·{/if}
-						{#if row.time}{when(row.time, now)} ·{/if}
-						{count(row.deltas, "change", "changes")}
+						{#if $history.collaborating || !row.mine}<span class="author" class:anonymous={row.anonymous}>{authorLabel(row, $translate("you"))}</span> ·{/if}
+						{#if row.time}{$translate(when(row.time, now))} ·{/if}
+						{$translate(count(row.deltas, "change", "changes"))}
 					</span>
 					{#if row.tags.length > 0 || taggingId === row.id || (row.head && !pendingHead) || row.undone || row.abandoned}
 						<span class="tags" data-row-control>
-							{#if row.head && !pendingHead}<span class="marker">Current</span>{/if}
-							{#if row.undone}<span class="marker">Undone</span>{/if}
-							{#if row.abandoned}<span class="marker">Branch</span>{/if}
+							{#if row.head && !pendingHead}<span class="marker">{$translate("Current")}</span>{/if}
+							{#if row.undone}<span class="marker">{$translate("Undone")}</span>{/if}
+							{#if row.abandoned}<span class="marker">{$translate("Branch")}</span>{/if}
 							{#each row.tags as tag (tag)}
 								<span class="tag">{tag}<button class="remove" data-tooltip-label="Remove the tag" on:click={() => editor.tagHistoryInteraction(row.id, tag, false)}>×</button></span>
 							{/each}
@@ -183,8 +184,8 @@
 					{/if}
 				</div>
 				<span class="actions" data-row-control>
-					<button class="chip" data-tooltip-label="Name this step" on:click={() => (renamingId = row.id)}>Name</button>
-					<button class="chip" data-tooltip-label="Tag this step" on:click={() => (taggingId = row.id)}>Tag</button>
+					<button class="chip" data-tooltip-label="Name this step" on:click={() => (renamingId = row.id)}>{$translate("Name")}</button>
+					<button class="chip" data-tooltip-label="Tag this step" on:click={() => (taggingId = row.id)}>{$translate("Tag")}</button>
 					{#if row.undone || row.abandoned}
 						<IconButton
 							icon="HistoryRedo"
@@ -221,10 +222,10 @@
 						<span class="gutter"></span>
 						<span class="rail"></span>
 						<div class="text">
-							<span class="label">{delta.label}</span>
+							<span class="label">{historyLabel(delta.label, $translate)}</span>
 							<span class="meta">
 								{#if $history.collaborating || !delta.mine}<span class="author">{delta.author}</span>{/if}
-								{#if delta.time && when(delta.time, now) !== when(row.time, now)}{$history.collaborating || !delta.mine ? "· " : ""}{when(delta.time, now)}{/if}
+								{#if delta.time && when(delta.time, now) !== when(row.time, now)}{$history.collaborating || !delta.mine ? "· " : ""}{$translate(when(delta.time, now))}{/if}
 							</span>
 						</div>
 					</div>
@@ -237,12 +238,12 @@
 			</div>
 		{/if}
 		{#if $portfolio.documents.length > 0 && $history.rows.length === 0 && $history.progress.length === 0}
-			<TextLabel italic={true}>Nothing in the history yet.</TextLabel>
+			<TextLabel italic={true}>{$translate("Nothing in the history yet.")}</TextLabel>
 		{/if}
 	</LayoutCol>
 	{#if $history.previewing}
 		<LayoutRow class="banner">
-			<TextLabel>Previewing</TextLabel>
+			<TextLabel>{$translate("Previewing")}</TextLabel>
 			<LayoutRow class="banner-actions">
 				{#if !$history.collaborating}
 					<TextButton
@@ -257,7 +258,7 @@
 	{/if}
 	{#if $history.following && !$history.previewing}
 		<LayoutRow class="banner">
-			<TextLabel>Viewing a branch</TextLabel>
+			<TextLabel>{$translate("Viewing a branch")}</TextLabel>
 			<TextButton label="Back to now" tooltipDescription="List the steps leading to the current state again instead of this branch." action={() => editor.followHistoryBranch(undefined)} />
 		</LayoutRow>
 	{/if}

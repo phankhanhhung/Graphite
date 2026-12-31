@@ -16,6 +16,7 @@
 	import { createAutoScroller, speedWhileAimingAt } from "/src/utility-functions/auto-scroll";
 	import { swallowNextContextMenu } from "/src/utility-functions/context-menu-areas";
 	import { targetIsTextField } from "/src/utility-functions/input";
+	import { translate } from "/src/utility-functions/locale";
 	import { operatingSystem } from "/src/utility-functions/platform";
 	import type { EditorWrapper, LayerPanelChainInsertion, LayerPanelChainNode, LayerPanelEntry, LayerStructureEntry } from "/wrapper/pkg/graphite_wasm_wrapper";
 
@@ -540,7 +541,7 @@
 
 	// The kind of node it is, followed by its name if it's been renamed
 	function chainNodeTooltipLabel(node: LayerPanelChainNode): string {
-		return node.name === node.implementationName ? node.name : `${node.implementationName} (${node.name})`;
+		return !node.name || node.name === node.implementationName ? node.implementationName : `${$translate(node.implementationName)} (${node.name})`;
 	}
 
 	function observeChainWidth(element: HTMLElement) {
@@ -1269,7 +1270,7 @@
 									data-layer-name-input
 									type="text"
 									value={entry.alias}
-									placeholder={entry.implementationName}
+									placeholder={$translate("Untitled Layer")}
 									disabled={!listing.editingName}
 									on:blur={() => onEditLayerNameDeselect(listing)}
 									on:keydown={(e) => {
@@ -1328,7 +1329,7 @@
 													"edit-in-progress": ellipsis.nodes.some((node) => node.editInProgress),
 												}}
 												tooltipLabel={`${ellipsis.nodes.length} More Nodes`}
-												tooltipDescription={ellipsis.nodes.map((node) => node.name).join(", ")}
+												tooltipDescription={ellipsis.nodes.map((node) => node.name || $translate(node.implementationName)).join(", ")}
 												data-chain-gap-before={ellipsis.gapBefore}
 												data-chain-gap-after={ellipsis.gapAfter}
 											>
@@ -1466,7 +1467,7 @@
 										data-chain-node-name-input
 										type="text"
 										value={chainNode.name}
-										placeholder={chainNode.implementationName}
+										placeholder={$translate(chainNode.implementationName)}
 										disabled={!editingName}
 										on:blur={() => onEditChainNodeNameDeselect(chainNode)}
 										on:keydown={(e) => {
@@ -1532,6 +1533,19 @@
 				// The blend mode is sized for its longest name, so it gives up that spare room before the fields lose any of theirs
 				> .dropdown-input {
 					flex-shrink: 10000;
+				}
+
+				// Leave room for both percentages in the narrow default dock.
+				&:lang(vi) {
+					.dropdown-label,
+					> .number-input label,
+					> .number-input input {
+						font-size: 12px;
+					}
+
+					> .number-input {
+						padding-inline: 3px;
+					}
 				}
 			}
 

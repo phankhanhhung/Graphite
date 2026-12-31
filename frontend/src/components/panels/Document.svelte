@@ -17,6 +17,7 @@
 	import type { TooltipStore } from "/src/stores/tooltip";
 	import type { SubscriptionsRouter } from "/src/subscriptions-router";
 	import { fillChoiceColor, createSRgba8, sRgba8FromCSS } from "/src/utility-functions/colors";
+	import { translate } from "/src/utility-functions/locale";
 	import { setupViewportResizeObserver, hasFirstArtworkBeenReceived, markFirstArtworkReceived } from "/src/utility-functions/viewports";
 	import type { EditorWrapper, FrontendRuler, MenuDirection, MouseCursorIcon, SRGBA8 } from "/wrapper/pkg/graphite_wasm_wrapper";
 
@@ -578,9 +579,9 @@
 						<CanvasTextField />
 						{#if overlayOpaque || !["Error", "Panic"].includes($document.renderStatus)}
 							<div class="loading-overlay" class:show={overlayOpaque || !firstArtworkReceived} class:opaque={overlayOpaque}>
-								<TextLabel italic={true}>{overlayText}</TextLabel>
+								<TextLabel italic={true}>{$translate(overlayText)}</TextLabel>
 								{#if overlayDetail}
-									<TextLabel class="overlay-detail" multiline={true}>{overlayDetail}</TextLabel>
+									<TextLabel class="overlay-detail" multiline={true}>{$translate(overlayDetail)}</TextLabel>
 								{/if}
 								{#if receiving}
 									<ProgressBar fraction={receiving.received / receiving.total} label={`${megabytes(receiving.received)} / ${megabytes(receiving.total)} MB`} />
@@ -591,9 +592,9 @@
 							<LayoutCol class="render-status-overlay">
 								<TextLabel>
 									<p>
-										<strong>The document cannot render in its current state.</strong><br />
-										Undo to go back, if available, or check for error details<br />
-										by clicking the <em>Node Graph</em> button up at the top right.
+										<strong>{$translate("The document cannot render in its current state.")}</strong><br />
+										{$translate("Undo to go back, if available, or check for error details")}<br />
+										{$translate("by clicking the Node Graph button up at the top right.")}
 									</p>
 								</TextLabel>
 							</LayoutCol>
@@ -601,9 +602,9 @@
 							<LayoutCol class="render-status-overlay panic">
 								<TextLabel>
 									<p>
-										<strong>The document crashed while being rendered in its current state.</strong><br />
-										The editor is now unstable! Undo your last action to restore the artwork,<br />
-										then save your document and restart the editor before continuing work.
+										<strong>{$translate("The document crashed while being rendered in its current state.")}</strong><br />
+										{$translate("The editor is now unstable! Undo your last action to restore the artwork,")}<br />
+										{$translate("then save your document and restart the editor before continuing work.")}
 									</p>
 								</TextLabel>
 							</LayoutCol>

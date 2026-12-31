@@ -3813,6 +3813,16 @@ impl NodeGraphMessageHandler {
 					_ => None,
 				};
 
+				// Let the front end display a localized placeholder without ever
+				// committing it as the editable name of an anonymous layer or node.
+				let alias = |id: &NodeId| {
+					#[cfg(feature = "northstar")]
+					if let Some(metadata) = network_interface.node_metadata(id, &[]) {
+						return metadata.persistent_metadata.display_name.clone();
+					}
+					network_interface.display_name(id, &[])
+				};
+
 				// Listed left to right as in the graph
 				let chain_nodes = network_interface
 					.layer_chain_nodes(node_id, &[])
@@ -3821,7 +3831,7 @@ impl NodeGraphMessageHandler {
 					.map(|chain_node_id| LayerPanelChainNode {
 						id: chain_node_id,
 						icon: network_interface.node_icon(&chain_node_id, &[]).to_string(),
-						name: network_interface.display_name(&chain_node_id, &[]),
+						name: alias(&chain_node_id),
 						implementation_name: network_interface.implementation_name(&chain_node_id, &[]),
 						selected: selected_nodes.contains(&chain_node_id),
 						reorderable: network_interface.has_primary_input(&chain_node_id, &[]),
@@ -3842,7 +3852,7 @@ impl NodeGraphMessageHandler {
 					tool_target: is_tool_target(node_id),
 					edit_in_progress: edited_nodes.contains(&node_id),
 					tool_target_insertion,
-					alias: network_interface.display_name(&node_id, &[]),
+					alias: alias(&node_id),
 					in_selected_network: selection_network_path.is_empty(),
 					children_allowed,
 					visible: network_interface.is_visible(&node_id, &[]),

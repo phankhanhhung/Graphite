@@ -3,6 +3,18 @@ mod name_field;
 mod pointer;
 mod reveal;
 
+// The host owns the locale. Only the presentation of anonymous nodes changes,
+// never the names in the network, clipboard, history or serialized document.
+#[cfg(feature = "northstar")]
+thread_local! {
+	static LABELS: std::cell::RefCell<std::collections::HashMap<String, String>> = Default::default();
+}
+
+#[cfg(feature = "northstar")]
+pub fn set_labels(labels: &str) {
+	LABELS.with_borrow_mut(|current| *current = serde_json::from_str(labels).unwrap_or_default());
+}
+
 pub use name_field::{GraphName, GraphNameField, edited_name};
 pub use pointer::{PointerHits, connector_under_pointer, tooltip_target};
 
@@ -151,13 +163,22 @@ impl<'a> GraphUiSceneBuilder<'a> {
 		self.nodes().filter_map(|key| self.card(key)).collect()
 	}
 
+	fn node_label(&self, key: NodeId) -> String {
+		let name = self.network_interface.display_name(&key, self.network_path);
+		#[cfg(feature = "northstar")]
+		if self.network_interface.node_metadata(&key, self.network_path).is_some_and(|meta| meta.persistent_metadata.display_name.is_empty()) {
+			return LABELS.with_borrow(|labels| labels.get(&name).cloned().unwrap_or(name));
+		}
+		name
+	}
+
 	fn card(&self, key: NodeId) -> Option<Placed<Card>> {
 		let (network_interface, network_path) = (self.network_interface, self.network_path);
 		if network_interface.is_layer(&key, network_path) || network_interface.is_redirect_dot(&key, network_path) {
 			return None;
 		}
 		let NodeGeometry { cell, shape, .. } = self.geometry(key)?;
-		let name = network_interface.display_name(&key, network_path);
+		let name = self.node_label(key);
 		let look = Card {
 			key,
 			shape,
@@ -194,7 +215,7 @@ impl<'a> GraphUiSceneBuilder<'a> {
 			key,
 			shape,
 			chain_length,
-			name: network_interface.display_name(&key, network_path),
+			name: self.node_label(key),
 			renaming: self.node_graph_handler.graph_ui.editing_name == Some(GraphName::Node(key)),
 			has_left_input_wire: network_interface.has_left_input_wire(&key, network_path),
 			primary_input: self.input(key, 0),
@@ -378,6 +399,16 @@ impl<'a> GraphUiSceneBuilder<'a> {
 			ConnectorKey::Input(input) => network_interface.graph_ui_input(&input, network_path),
 			ConnectorKey::Output(output) => network_interface.graph_ui_output(&output, network_path),
 		}?;
+		#[cfg(feature = "northstar")]
+		let name = match key {
+			ConnectorKey::Input(InputConnector::Export(_)) if network_path.is_empty() => LABELS.with_borrow(|labels| labels.get(&name).cloned().unwrap_or(name)),
+			ConnectorKey::Input(InputConnector::Node { node_id, .. }) | ConnectorKey::Output(OutputConnector::Node { node_id, .. })
+				if network_interface.is_shared(&node_id, network_path) =>
+			{
+				LABELS.with_borrow(|labels| labels.get(&name).cloned().unwrap_or(name))
+			}
+			_ => name,
+		};
 		Some(Connector {
 			index: match key {
 				ConnectorKey::Input(input) => input.input_index(),

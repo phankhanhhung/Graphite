@@ -225,6 +225,14 @@ impl EditorWrapper {
 	}
 
 	#[cfg(feature = "northstar")]
+	#[wasm_bindgen(js_name = northstarLabels)]
+	pub fn northstar_labels(&self, catalog: &str) {
+		use editor::messages::portfolio::document::node_graph::graph_ui::{GraphUiPart, set_labels};
+		set_labels(catalog);
+		self.dispatch(PortfolioMessage::UpdateGraphUi { part: GraphUiPart::All });
+	}
+
+	#[cfg(feature = "northstar")]
 	#[wasm_bindgen(js_name = northstarNew)]
 	pub fn northstar_new(&self, name: String) {
 		self.dispatch(PortfolioMessage::NewDocumentWithName { name });

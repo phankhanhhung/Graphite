@@ -7,6 +7,7 @@
 	import type { IconName } from "/src/icons";
 	import { menuBarKeyboardLeads } from "/src/stores/dropdown-menus";
 	import { dragOut } from "/src/utility-functions/drag-out";
+	import { translate } from "/src/utility-functions/locale";
 	import { styleText, widgetSizingStyles } from "/src/utility-functions/widgets";
 	import type { MenuListEntry, ActionShortcut, EditorWrapper, LayoutTarget, WidgetSizing } from "/wrapper/pkg/graphite_wasm_wrapper";
 
@@ -97,7 +98,7 @@
 			{/if}
 		{/if}
 		{#if label}
-			<TextLabel>{label}</TextLabel>
+			<TextLabel>{$translate(label)}</TextLabel>
 		{/if}
 	</button>
 	{#if menuListChildrenExists}

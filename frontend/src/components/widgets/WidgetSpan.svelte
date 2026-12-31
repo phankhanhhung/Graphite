@@ -32,6 +32,7 @@
 	import TextLabel from "/src/components/widgets/labels/TextLabel.svelte";
 	import type { ColorPickerStore } from "/src/stores/color-picker";
 	import { parseFillChoice } from "/src/utility-functions/colors";
+	import { translate } from "/src/utility-functions/locale";
 	import type { EditorWrapper, LayoutTarget, Widget, WidgetInstance } from "/wrapper/pkg/graphite_wasm_wrapper";
 
 	// Extract the discriminant key names from the Widget tagged enum union (e.g. "TextButton" | "CheckboxInput" | ...)
@@ -389,7 +390,7 @@
 		{#if unwrapped}
 			{@const { component: Component, props, slot } = resolveWidget(unwrapped, widgetIndex)}
 			{#if props !== undefined && slot !== undefined}
-				<Component {...props}>{slot}</Component>
+				<Component {...props}>{layoutTarget === "DataPanel" || layoutTarget === "DataPanelPath" ? slot : $translate(slot)}</Component>
 			{:else if props !== undefined}
 				<Component {...props} />
 			{/if}

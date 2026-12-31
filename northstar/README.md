@@ -1,6 +1,8 @@
 # Graphite for NorthStar
 
-This preview embeds the Graphite web editor in its own frame. Home supplies the session, locale, file picker, permissions and Drive API. The editor menus are in English. The Drive controls support Vietnamese and English.
+This preview embeds the Graphite web editor in its own frame. Home supplies the session, locale, file picker, permissions and Drive API. The editor and Drive controls follow the Home language (Vietnamese or English) without reloading the drawing.
+
+The editable names, file contents and menu action values are independent of the display locale. Keep English source strings in the editor, add their Vietnamese equivalents to `frontend/src/vi.json`, and translate only at presentation boundaries. The node graph uses the same catalog when it draws its labels. The shell walk switches languages with a dialog open and with an unsaved layer, searches for a node without accents and verifies names on Drive.
 
 ## Build
 

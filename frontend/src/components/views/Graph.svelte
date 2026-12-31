@@ -8,6 +8,7 @@
 	import type { NodeGraphStore } from "/src/stores/node-graph";
 	import { retargetTooltip } from "/src/stores/tooltip";
 	import type { SubscriptionsRouter } from "/src/subscriptions-router";
+	import { translate } from "/src/utility-functions/locale";
 	import { operatingSystem } from "/src/utility-functions/platform";
 	import type { EditorWrapper, GraphNameField } from "/wrapper/pkg/graphite_wasm_wrapper";
 
@@ -107,7 +108,7 @@
 	{#if $nodeGraph.readOnly}
 		<div class="read-only-banner" on:pointerdown|stopPropagation on:wheel|passive|stopPropagation>
 			<IconLabel icon="PadlockLocked" />
-			<TextLabel>The contents of this built-in node are shared by all its instances and read-only</TextLabel>
+			<TextLabel>{$translate("The contents of this built-in node are shared by all its instances and read-only")}</TextLabel>
 			<TextButton
 				label="Edit Contents"
 				tooltipDescription="Gives this instance of the node its own editable copy of the contents, so changes don't affect its other instances."

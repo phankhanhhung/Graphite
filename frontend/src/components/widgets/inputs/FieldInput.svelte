@@ -2,6 +2,7 @@
 	import { createEventDispatcher, onDestroy, onMount } from "svelte";
 	import { preventEscapeClosingParentFloatingMenu } from "/src/components/layout/FloatingMenu.svelte";
 	import LayoutRow from "/src/components/layout/LayoutRow.svelte";
+	import { translate } from "/src/utility-functions/locale";
 	import { operatingSystem } from "/src/utility-functions/platform";
 	import { widgetSizingStyles } from "/src/utility-functions/widgets";
 	import type { ActionShortcut, WidgetSizing } from "/wrapper/pkg/graphite_wasm_wrapper";
@@ -126,7 +127,7 @@
 	{...$$restProps}
 >
 	{#if label}
-		<label for={`field-input-${id}`} on:pointerdown>{label}</label>
+		<label for={`field-input-${id}`} on:pointerdown>{$translate(label)}</label>
 		<div class="after-label-spacer"></div>
 	{/if}
 	{#if !textarea}
@@ -136,7 +137,7 @@
 			id={`field-input-${id}`}
 			{spellcheck}
 			{disabled}
-			{placeholder}
+			placeholder={placeholder && $translate(placeholder)}
 			bind:this={inputOrTextarea}
 			bind:value
 			on:focus={onFocus}

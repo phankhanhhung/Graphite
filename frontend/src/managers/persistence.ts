@@ -1,5 +1,6 @@
 import type { PortfolioStore } from "/src/stores/portfolio";
 import type { SubscriptionsRouter } from "/src/subscriptions-router";
+import { setLocale } from "/src/utility-functions/locale";
 import { saveEditorPreferences, loadEditorPreferences, writePersistedState, readPersistedState, emptyPersistedState } from "/src/utility-functions/persistence";
 import type { EditorWrapper } from "/wrapper/pkg/graphite_wasm_wrapper";
 
@@ -40,7 +41,7 @@ export function createPersistenceManager(subscriptions: SubscriptionsRouter, edi
 
 	subscriptions.subscribeFrontendMessage("TriggerOpenLaunchDocuments", async () => {
 		if (import.meta.env.MODE === "northstar") {
-			window.frameElement?.dispatchEvent(new CustomEvent("graphite-ready", { detail: { editor, portfolio } }));
+			window.frameElement?.dispatchEvent(new CustomEvent("graphite-ready", { detail: { editor, portfolio, setLocale: (language: string) => setLocale(editor, language) } }));
 		}
 	});
 }

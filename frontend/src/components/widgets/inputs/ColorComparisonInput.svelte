@@ -4,6 +4,7 @@
 	import LayoutRow from "/src/components/layout/LayoutRow.svelte";
 	import IconButton from "/src/components/widgets/buttons/IconButton.svelte";
 	import TextLabel from "/src/components/widgets/labels/TextLabel.svelte";
+	import { translate } from "/src/utility-functions/locale";
 	import type { SRGBA8 } from "/wrapper/pkg/graphite_wasm_wrapper";
 
 	const dispatch = createEventDispatcher<{ swap: undefined }>();
@@ -42,12 +43,12 @@
 	{/if}
 	<LayoutCol class="new-color" classes={{ none: isNone }}>
 		{#if differs}
-			<TextLabel>New</TextLabel>
+			<TextLabel>{$translate("New")}</TextLabel>
 		{/if}
 	</LayoutCol>
 	{#if differs}
 		<LayoutCol class="old-color" classes={{ none: oldIsNone }}>
-			<TextLabel>Old</TextLabel>
+			<TextLabel>{$translate("Old")}</TextLabel>
 		</LayoutCol>
 	{/if}
 </LayoutRow>

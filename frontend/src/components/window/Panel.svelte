@@ -14,6 +14,7 @@
 	import { panelDrag, startCrossPanelDrag, endCrossPanelDrag, updateCrossPanelHover, updateDockingHover } from "/src/stores/panel-drag";
 	import type { DockingEdge } from "/src/stores/panel-drag";
 	import { swallowNextContextMenu } from "/src/utility-functions/context-menu-areas";
+	import { translate } from "/src/utility-functions/locale";
 	import type { DockingSplitDirection, EditorWrapper, PanelType, SessionStatus } from "/wrapper/pkg/graphite_wasm_wrapper";
 
 	const PANEL_COMPONENTS = {
@@ -448,7 +449,9 @@
 				>
 					<LayoutRow class="name">
 						{#if editingNameTabId === undefined || editingNameTabId !== tabLabel.id}
-							<TextLabel class="text" on:dblclick={() => renameAction && setEditingTabName(tabLabel.id, tabLabel.name)}>{tabLabel.name}</TextLabel>
+							<TextLabel class="text" on:dblclick={() => renameAction && setEditingTabName(tabLabel.id, tabLabel.name)}
+								>{tabLabel.id === undefined ? $translate(tabLabel.name) : tabLabel.name}</TextLabel
+							>
 						{:else}
 							<input
 								type="text"

@@ -8,6 +8,7 @@
 	import NodeSection from "/src/components/widgets/NodeSection.svelte";
 	import WidgetSpan from "/src/components/widgets/WidgetSpan.svelte";
 	import type { TooltipStore } from "/src/stores/tooltip";
+	import { translate } from "/src/utility-functions/locale";
 	import { operatingSystem } from "/src/utility-functions/platform";
 	import type { EditorWrapper, LayoutTarget, NodeSection as NodeSectionData } from "/wrapper/pkg/graphite_wasm_wrapper";
 
@@ -108,7 +109,7 @@
 				{/if}
 				<div class="expand-arrow"></div>
 			</div>
-			<TextLabel tooltipLabel={widgetData.name} tooltipDescription={widgetData.description}>{widgetData.name}</TextLabel>
+			<TextLabel tooltipLabel={widgetData.name} tooltipDescription={widgetData.description}>{$translate(widgetData.name)}</TextLabel>
 			{#if typeof widgetData.progress === "number"}
 				<ProgressBar fraction={widgetData.progress} />
 				<IconButton

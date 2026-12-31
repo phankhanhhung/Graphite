@@ -5,6 +5,7 @@
 	import IconLabel from "/src/components/widgets/labels/IconLabel.svelte";
 	import TextLabel from "/src/components/widgets/labels/TextLabel.svelte";
 	import { openDropdownMenuCount } from "/src/stores/dropdown-menus";
+	import { translate } from "/src/utility-functions/locale";
 	import { widgetSizingStyles } from "/src/utility-functions/widgets";
 	import type { MenuListEntry, ActionShortcut, LayoutTarget, WidgetSizing } from "/wrapper/pkg/graphite_wasm_wrapper";
 
@@ -179,7 +180,7 @@
 		{#if activeEntry?.icon}
 			<IconLabel class="dropdown-icon" icon={activeEntry.icon} />
 		{/if}
-		<TextLabel class="dropdown-label">{activeEntry?.label ?? placeholder}</TextLabel>
+		<TextLabel class="dropdown-label">{activeEntry?.font ? activeEntry.label : $translate(activeEntry?.label ?? placeholder)}</TextLabel>
 		<IconLabel class="dropdown-arrow" icon="DropdownArrow" />
 	</LayoutRow>
 	<MenuList
