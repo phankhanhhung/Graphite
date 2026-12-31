@@ -66,7 +66,7 @@ function retryDelay(response: Response | undefined, attempt: number): number | u
 	if (Number.isFinite(wait) && wait <= 15000) return Math.max(wait, backoff);
 }
 
-async function readPart(url: string, output: Uint8Array, signal: AbortSignal, report: (bytes: number) => void, resume: boolean) {
+async function readPart(url: string, output: Uint8Array, signal: AbortSignal, report: (bytes: number) => void, resume: boolean, speculative?: () => boolean) {
 	const cached = resume ? undefined : await cachedWasm(url);
 	if (cached?.ok) {
 		try {
@@ -86,7 +86,7 @@ async function readPart(url: string, output: Uint8Array, signal: AbortSignal, re
 		let response: Response | undefined;
 		let delay: number | undefined;
 		try {
-			response = await fetch(url, { signal: request.signal, cache: attempt || cached || resume ? "reload" : "default" });
+			response = await fetch(url, { signal: request.signal, cache: attempt || cached || resume ? "reload" : "default", priority: speculative?.() ? "low" : "auto" });
 			if (!response.ok) {
 				void response.body?.cancel().catch(() => undefined);
 				throw downloadError(response);
@@ -112,7 +112,10 @@ async function readPart(url: string, output: Uint8Array, signal: AbortSignal, re
 
 type ResumeDownload = (part: number, reason: string) => Promise<void>;
 
-export async function loadWasmParts(urls: string[], totalSize: number, partSize: number, progress?: (fraction: number) => void, resume?: ResumeDownload) {
+type Progress = (fraction: number) => void;
+type Warmup = { signal: AbortSignal; speculative: () => boolean };
+
+export async function loadWasmParts(urls: string[], totalSize: number, partSize: number, progress?: Progress, resume?: ResumeDownload, warmup?: Warmup) {
 	const bytes = new Uint8Array(totalSize);
 	const complete = new Set<number>();
 	const counted = urls.map(() => 0);
@@ -123,25 +126,26 @@ export async function loadWasmParts(urls: string[], totalSize: number, partSize:
 	// missing parts, and uses a single connection at a time after repeated failures.
 	while (complete.size < urls.length) {
 		const batch = new AbortController();
+		const signal = warmup ? AbortSignal.any([batch.signal, warmup.signal]) : batch.signal;
 		const queue = urls.map((_, i) => i).filter((i) => !complete.has(i));
 		async function worker() {
-			while (!batch.signal.aborted) {
+			while (!signal.aborted) {
 				const i = queue.shift();
 				if (i === undefined) return;
 				const output = bytes.subarray(i * partSize, (i + 1) * partSize);
 				const report = (n: number) => {
-					if (n <= counted[i] || batch.signal.aborted) return;
+					if (n <= counted[i] || signal.aborted) return;
 					total += n - counted[i];
 					counted[i] = n;
 					progress?.(total / totalSize);
 				};
 				try {
-					await readPart(urls[i], output, batch.signal, report, resuming);
-					batch.signal.throwIfAborted();
+					await readPart(urls[i], output, signal, report, resuming, warmup?.speculative);
+					signal.throwIfAborted();
 					complete.add(i);
 					report(output.length);
 				} catch (cause) {
-					if (batch.signal.aborted) return;
+					if (signal.aborted) return;
 					batch.abort();
 					if (!resume) throw cause;
 					const http = cause instanceof Error && cause.cause instanceof Response ? cause.cause.status : undefined;
@@ -152,6 +156,46 @@ export async function loadWasmParts(urls: string[], totalSize: number, partSize:
 			}
 		}
 		await Promise.all(Array.from({ length: resuming ? 1 : Math.min(3, urls.length) }, worker));
+		warmup?.signal.throwIfAborted();
 	}
 	return bytes;
+}
+
+// Only static engine code can overlap a Drive read. No editor, document, or
+// WebAssembly instance exists until the shell has validated the file.
+export function prepareWasm(urls: string[], totalSize: number, partSize: number) {
+	const controller = new AbortController();
+	let fraction = 0;
+	let report: Progress | undefined;
+	let attached = false;
+	let connect!: (resume?: ResumeDownload) => void;
+	const frame = new Promise<ResumeDownload | undefined>((resolve) => {
+		connect = resolve;
+	});
+	const progress = (value: number) => {
+		fraction = value;
+		report?.(value);
+	};
+	const pause: ResumeDownload = async (part, reason) => {
+		const resume = await frame;
+		controller.signal.throwIfAborted();
+		if (resume) await resume(part, reason);
+	};
+	const result = loadWasmParts(urls, totalSize, partSize, progress, pause, { signal: controller.signal, speculative: () => !attached }).then((bytes) => WebAssembly.compile(bytes));
+	// A failed or abandoned read might never attach an editor.
+	void result.catch(() => undefined);
+	return {
+		take(listener: Progress | undefined, resume: ResumeDownload) {
+			attached = true;
+			report = listener;
+			if (fraction) report?.(fraction);
+			connect(resume);
+			return result;
+		},
+		cancel() {
+			report = undefined;
+			controller.abort();
+			connect();
+		},
+	};
 }

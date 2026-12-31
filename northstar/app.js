@@ -1,4 +1,4 @@
-import html from './engine-html.js'
+import html, { prepareEngine } from './engine-html.js'
 import { Design, pathFor, routeId } from './drive.js'
 import { draftList, keepDrafts } from './drafts.js'
 import { watchPresentation } from './presentation.js'
@@ -228,29 +228,45 @@ export default {
       else editor.northstarNew(t('untitled'))
       s.bytes = null
     }
+    function releaseEngine(s) {
+      clearTimeout(s.expiry)
+      s.engine?.cancel()
+      s.engine = null
+    }
     function dispose(s) {
       if (!s || s.closed) return
       s.closed = true
       s.reader?.abort()
+      releaseEngine(s)
       s.presentation?.dispose()
       s.unsubscribe?.()
       s.frame.remove()
     }
-    async function start(path) {
+    async function start(path, reuse = false) {
+      // Only an explicit retry of the very same read can inherit static code.
+      // Always create a fresh Design and reacquire its revision from Drive.
+      const engine = reuse && current?.path === path ? current.engine : null
+      if (engine) current.engine = null
       dispose(current)
       const frame = document.createElement('iframe')
       frame.title = 'Graphite'
-      const s = current = { path, frame, initial: new Design(host), links: new Map(), writes: new Map(), docs: [], touched: new Set(), snapshots: new Map() }
+      const s = current = { path, frame, engine, initial: new Design(host), links: new Map(), writes: new Map(), docs: [], touched: new Set(), snapshots: new Map() }
       show(s)
       try {
         const id = routeId(path)
         if (!graphicsReady()) {
+          releaseEngine(s)
           s.error = 'graphics'
           show(s)
           return
         }
         if (id) {
           s.reader = new AbortController()
+          // Give local reads and immediate refusals a head start. Never start
+          // the iframe (or enable input) until the requested bytes are valid.
+          const warm = setTimeout(() => {
+            if (active(s) && !s.engine && AbortSignal.any && !navigator.connection?.saveData) s.engine = prepareEngine()
+          }, 150)
           try {
             s.bytes = await s.initial.open(id, s.reader.signal, state => {
               s.read = state
@@ -260,13 +276,23 @@ export default {
             if (!active(s) || error?.code === 'closing') return
             const code = error?.code
             s.read = code === 'stale' ? 'changed' : ['offline', 'unavailable', 'invalid', 'not-found', 'read-only'].includes(code) ? code : 'readFailed'
+            if (s.engine && (code === 'offline' || code === 'unavailable')) {
+              s.expiry = setTimeout(() => releaseEngine(s), 60000)
+            } else releaseEngine(s)
             show(s)
             return
+          } finally {
+            clearTimeout(warm)
           }
           s.read = null
           show(s)
         }
         if (!active(s)) return
+        frame.addEventListener('graphite-wasm', event => {
+          if (!active(s) || !s.engine) return
+          const request = event.detail
+          request.prepared = s.engine.take(request.progress, request.resume).finally(() => releaseEngine(s))
+        }, { once: true })
         frame.addEventListener('graphite-download-paused', event => {
           if (!active(s) || s.ready || s.paused) return
           event.preventDefault()
@@ -313,7 +339,7 @@ export default {
     const drafts = disk?.held && draftList(host, shadow.querySelector('dialog'), buttons.drafts, t)
     buttons.retry.onclick = () => {
       if (active(current) && current.read && !graphics.hidden) {
-        void start(current.path)
+        void start(current.path, true)
         return
       }
       if (active(current) && current.paused) {

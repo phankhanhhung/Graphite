@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate as settle } from 'node:timers/promises'
-import { loadWasmParts } from '../frontend/src/utility-functions/wasm-parts.ts'
+import { loadWasmParts, prepareWasm } from '../frontend/src/utility-functions/wasm-parts.ts'
 
 const ok = () => new Response('abc')
 const stalled = signal => new Promise((_, reject) => {
@@ -11,8 +11,8 @@ const stalled = signal => new Promise((_, reject) => {
 function network(t, respond) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const calls = []
-  t.mock.method(globalThis, 'fetch', async (url, { cache, signal }) => {
-    calls.push([url, cache])
+  t.mock.method(globalThis, 'fetch', async (url, { cache, signal, priority }) => {
+    calls.push([url, cache, priority])
     return respond(url, signal, calls.length)
   })
   const advance = async ms => {
@@ -60,7 +60,7 @@ test('reuse the complete cached part and bypass the cache for a partial one', as
   const { calls } = network(t, ok)
   const parts = await loadWasmParts(['first', 'last'], 5, 3)
   assert.equal(new TextDecoder().decode(parts), 'abcde')
-  assert.deepEqual(calls, [['first', 'reload']])
+  assert.deepEqual(calls, [['first', 'reload', 'auto']])
 })
 
 test('connection loss retries only three times with backoff, then reports failure', async t => {
@@ -97,7 +97,7 @@ test('retry a temporary server error', async t => {
   const result = loadWasmParts(['a'], 3, 3)
   await advance(500)
   assert.equal(new TextDecoder().decode(await result), 'abc')
-  assert.deepEqual(calls, [['a', 'default'], ['a', 'reload']])
+  assert.deepEqual(calls, [['a', 'default', 'auto'], ['a', 'reload', 'auto']])
 })
 
 for (const status of [403, 404, 503]) {
@@ -143,7 +143,7 @@ test('resume in place after repeated interruption, retaining every verified slic
   assert.equal(progress.at(-1), 7 / 9)
   resume()
   assert.equal(new TextDecoder().decode(await result), 'aaabbbccc')
-  assert.deepEqual(calls.at(-1), ['b', 'reload'])
+  assert.deepEqual(calls.at(-1), ['b', 'reload', 'auto'])
   assert.equal(calls.length, 7)
   assert.equal(progress.at(-1), 1)
 })
@@ -160,4 +160,50 @@ test('bound parallel downloads even when the build contains many small slices', 
   const bytes = await loadWasmParts(urls, urls.length, 1)
   assert.equal(new TextDecoder().decode(bytes), urls.join(''))
   assert.equal(peak, 3)
+})
+
+const moduleBytes = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)
+
+test('compile while Drive is slow, hand off one module and catch up progress without refetching', async t => {
+  const { calls, advance } = network(t, () => new Response(moduleBytes))
+  const engine = prepareWasm(['code'], 8, 8)
+  await advance(1000)
+  assert.deepEqual(calls, [['code', 'default', 'low']])
+  const progress = []
+  assert.ok(await engine.take(p => progress.push(p), assert.fail) instanceof WebAssembly.Module)
+  assert.deepEqual(progress, [1])
+  assert.equal(calls.length, 1)
+  engine.cancel()
+})
+
+test('a speculative failure waits for the actual editor before showing Retry and keeps good parts', async t => {
+  const { calls, advance } = network(t, (url, signal, n) => {
+    if (url === 'header') return new Response(moduleBytes.slice(0, 4))
+    return new Response(n <= 5 ? 'x' : moduleBytes.slice(4))
+  })
+  const engine = prepareWasm(['header', 'version'], 8, 4)
+  for (const ms of [500, 1500, 3000]) await advance(ms)
+  assert.equal(calls.length, 5)
+  const paused = []
+  const module = await engine.take(undefined, async (...why) => paused.push(why))
+  assert.ok(module instanceof WebAssembly.Module)
+  assert.deepEqual(paused, [[2, 'size']])
+  assert.equal(calls.filter(([url]) => url === 'header').length, 1)
+  assert.deepEqual(calls.at(-1), ['version', 'reload', 'auto'])
+  engine.cancel()
+})
+
+test('leaving during a slow read aborts every in-flight part and cannot start another', async t => {
+  const active = []
+  const { calls, advance } = network(t, (_, signal) => {
+    active.push(signal)
+    return stalled(signal)
+  })
+  const engine = prepareWasm(['a', 'b', 'c', 'd'], 8, 2)
+  await settle()
+  engine.cancel()
+  await advance(15000)
+  assert.equal(calls.length, 3)
+  assert.ok(active.every(s => s.aborted))
+  await assert.rejects(engine.take(undefined, assert.fail), { name: 'AbortError' })
 })

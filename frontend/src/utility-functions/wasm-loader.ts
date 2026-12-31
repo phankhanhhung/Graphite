@@ -60,9 +60,12 @@ async function loadWasm() {
 					if (frame.dispatchEvent(event)) reject(new TypeError("The editor could not resume its download"));
 				})
 		: undefined;
-	const bytes = await loadWasmParts(urls, __WASM_SIZE__, __WASM_PART_SIZE__, showDownloadProgress(), resume);
+	const progress = showDownloadProgress();
+	const detail: { progress: typeof progress; resume: typeof resume; prepared?: Promise<WebAssembly.Module> } = { progress, resume };
+	if (frame) frame.dispatchEvent(new CustomEvent("graphite-wasm", { detail }));
+	const module = await (detail.prepared ?? loadWasmParts(urls, __WASM_SIZE__, __WASM_PART_SIZE__, progress, resume));
 	// eslint-disable-next-line camelcase
-	return init({ module_or_path: bytes });
+	return init({ module_or_path: module });
 }
 
 function showDownloadProgress(): ((progress: number) => void) | undefined {
