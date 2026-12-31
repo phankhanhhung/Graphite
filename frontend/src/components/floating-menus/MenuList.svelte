@@ -118,6 +118,14 @@
 	let virtualScrollingEntriesStart = 0;
 	let maxMenuWidth = 0;
 	let resizeObserver: ResizeObserver | undefined = undefined;
+	let widthFrame: number | undefined;
+
+	function stopMeasuringWidth() {
+		resizeObserver?.disconnect();
+		resizeObserver = undefined;
+		if (widthFrame !== undefined) cancelAnimationFrame(widthFrame);
+		widthFrame = undefined;
+	}
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- `loadedFonts` reactivity is driven by `loadedFontsGeneration`, not the Set itself
 	let loadedFonts = new Set<string>();
 	let loadedFontsGeneration = 0;
@@ -144,7 +152,7 @@
 
 	onDestroy(() => {
 		listenWhileOpen(false);
-		resizeObserver?.disconnect();
+		stopMeasuringWidth();
 		clearTimeout(aimTimeout);
 	});
 
@@ -162,8 +170,7 @@
 		if (open && (virtualScrolling || widthOnlyGrows)) {
 			startMenuWidthObserver();
 		} else if (resizeObserver) {
-			resizeObserver.disconnect();
-			resizeObserver = undefined;
+			stopMeasuringWidth();
 			maxMenuWidth = 0;
 		}
 
@@ -352,13 +359,18 @@
 
 		maxMenuWidth = 0;
 
-		resizeObserver?.disconnect();
+		stopMeasuringWidth();
 		resizeObserver = new ResizeObserver(() => {
-			const width = floatingMenuContentDiv.scrollWidth;
-			if (width > maxMenuWidth) {
-				maxMenuWidth = width;
-				floatingMenuContentDiv.style.minWidth = `${maxMenuWidth}px`;
-			}
+			if (widthFrame !== undefined) return;
+			widthFrame = requestAnimationFrame(() => {
+				widthFrame = undefined;
+				if (!floatingMenuContentDiv.isConnected) return;
+				const width = floatingMenuContentDiv.scrollWidth;
+				if (width > maxMenuWidth) {
+					maxMenuWidth = width;
+					floatingMenuContentDiv.style.minWidth = `${maxMenuWidth}px`;
+				}
+			});
 		});
 		resizeObserver.observe(floatingMenuContentDiv);
 	}

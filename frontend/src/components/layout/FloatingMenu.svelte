@@ -80,6 +80,7 @@
 	});
 
 	let dialogResizeObserver: ResizeObserver | undefined;
+	let dialogResizeFrame: number | undefined;
 	let wasOpen = open;
 	let measuringOngoing = false;
 	let measuringOngoingGuard = false;
@@ -174,8 +175,12 @@
 		// This solves antialiasing issues when the content isn't cleanly divisible by 2 and gets translated by (-50%, -50%) causing all its content to be blurry.
 		const floatingMenuContentDiv = floatingMenuContent?.div?.();
 		if (type === "Dialog" && floatingMenuContentDiv) {
-			dialogResizeObserver = new ResizeObserver((entries) => {
-				entries.forEach((entry) => {
+			dialogResizeObserver = new ResizeObserver(([entry]) => {
+				// Changing the observed box during delivery drops notifications in WebKit.
+				if (dialogResizeFrame !== undefined) cancelAnimationFrame(dialogResizeFrame);
+				dialogResizeFrame = requestAnimationFrame(() => {
+					dialogResizeFrame = undefined;
+					if (!floatingMenuContentDiv.isConnected) return;
 					const existingWidth = Number(floatingMenuContentDiv.style.getPropertyValue("--even-integer-subpixel-expansion-x"));
 					const existingHeight = Number(floatingMenuContentDiv.style.getPropertyValue("--even-integer-subpixel-expansion-y"));
 
@@ -205,6 +210,7 @@
 		containerResizeObserver.disconnect();
 		contentResizeObserver.disconnect();
 		dialogResizeObserver?.disconnect();
+		if (dialogResizeFrame !== undefined) cancelAnimationFrame(dialogResizeFrame);
 		window.removeEventListener("pointermove", pointerMoveHandler);
 		window.removeEventListener("keydown", keyDownHandler);
 		window.removeEventListener("pointerdown", pointerDownHandler);

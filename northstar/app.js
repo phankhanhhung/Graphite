@@ -3,7 +3,11 @@ import { Design, pathFor, routeId } from './drive.js'
 import { draftList, keepDrafts } from './drafts.js'
 
 const base = new URL('./engine/', import.meta.url).href.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;')
-const srcdoc = html.replace('<head>', '<head><base href="' + base + '">')
+// Firefox can preload module and stylesheet URLs against the host route
+// before applying <base> to srcdoc. Give the preload scanner the same URL.
+const srcdoc = html
+  .replace(/\b(src|href)="\.\/assets\//g, (_, attr) => attr + '="' + base + 'assets/')
+  .replace('<head>', '<head><base href="' + base + '">')
 const labels = {
   new: ['Mới', 'New'], open: ['Mở từ Drive', 'Open from Drive'], save: ['Lưu', 'Save'], copy: ['Lưu thành…', 'Save as…'],
   untitled: ['Thiết kế mới', 'New design'], loading: ['Đang mở…', 'Opening…'], saving: ['Đang lưu…', 'Saving…'],

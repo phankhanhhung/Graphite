@@ -1611,7 +1611,8 @@
 			}
 		}
 
-		@container layers (205px <= width < 354px) {
+		// Leave both fields 100px plus gaps, including Firefox's wider percentage text.
+		@container layers (218px <= width < 354px) {
 			.control-bar .widget-span.row:first-child {
 				grid-template-columns: 1fr 0.75fr 24px;
 				> .dropdown-input {
