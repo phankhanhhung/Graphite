@@ -108,3 +108,15 @@ test('missing frames have bounded retries and never manufacture a ready signal',
   s.paint()
   assert.equal(s.calls.at(-1), 'ready')
 })
+
+test('a long download does not consume the first-paint timeout', () => {
+  const s = setup()
+  assert.equal(s.jobs.size, 0)
+  s.size(0)
+  s.size(500)
+  assert.equal(s.jobs.size, 0)
+  s.view.loaded()
+  s.run(16)
+  s.paint()
+  assert.deepEqual(s.calls, ['render', 'ready'])
+})

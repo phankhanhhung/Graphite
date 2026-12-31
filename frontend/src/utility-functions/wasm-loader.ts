@@ -52,10 +52,17 @@ async function loadWasm() {
 	}
 
 	const urls = Array.from({ length: __WASM_PART_COUNT__ }, (_, index) => wasmBinaryUrl.replace(/\.wasm$/, `-part${index}.wasm`));
-	const parts = await loadWasmParts(urls, __WASM_SIZE__, __WASM_PART_SIZE__, showDownloadProgress());
-	const joined = new Response(new Blob(parts), { headers: { "Content-Type": "application/wasm" } });
+	const frame = import.meta.env.MODE === "northstar" ? window.frameElement : undefined;
+	const resume = frame
+		? (part: number, reason: string) =>
+				new Promise<void>((retry, reject) => {
+					const event = new CustomEvent("graphite-download-paused", { cancelable: true, detail: { part, count: urls.length, reason, retry } });
+					if (frame.dispatchEvent(event)) reject(new TypeError("The editor could not resume its download"));
+				})
+		: undefined;
+	const bytes = await loadWasmParts(urls, __WASM_SIZE__, __WASM_PART_SIZE__, showDownloadProgress(), resume);
 	// eslint-disable-next-line camelcase
-	return init({ module_or_path: joined });
+	return init({ module_or_path: bytes });
 }
 
 function showDownloadProgress(): ((progress: number) => void) | undefined {

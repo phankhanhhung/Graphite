@@ -39,10 +39,16 @@ export function watchPresentation(frame, { redraw, presented, expired }) {
     if (page.hidden || !frame.clientWidth || !frame.clientHeight) return pause()
     if (!suspended) return
     suspended = false
+    if (decoded) waitForPaint()
+  }
+
+  // Network recovery can outlast a minute. Only time the first paint once
+  // there is an actual design to render.
+  function waitForPaint() {
     if (first) timeout = win.setTimeout(() => {
       if (!page.hidden && first) expired()
     }, 60000)
-    if (decoded) request()
+    request()
   }
 
   frame.addEventListener('graphite-artwork', () => {
@@ -63,7 +69,7 @@ export function watchPresentation(frame, { redraw, presented, expired }) {
     loaded() {
       if (decoded) return
       decoded = true
-      if (!suspended) request()
+      if (!suspended) waitForPaint()
     },
     dispose() {
       controller.abort()

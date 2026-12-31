@@ -27,11 +27,54 @@ export function downloadError(response: Response): Error {
 	return new Error(`The editor download failed (HTTP ${response.status}). Reload the page to try again.`, { cause: response });
 }
 
-async function readPart(url: string, expected: number, signal: AbortSignal, report: (bytes: number) => void): Promise<Blob> {
-	const cached = await cachedWasm(url);
+// Fill the final buffer directly. A retry overwrites only its own slice. In particular,
+// don't pipe large downloads through Response.blob() and a second response in Chrome.
+class IncompletePart extends TypeError {}
+
+async function transfer(response: Response, output: Uint8Array, signal: AbortSignal, received: (n: number) => void) {
+	const reader = response.body?.getReader();
+	if (!reader) throw new IncompletePart("Missing WebAssembly body");
+	let offset = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			signal.throwIfAborted();
+			if (done) break;
+			if (value.length > output.length - offset) throw new IncompletePart("Oversized WebAssembly part");
+			output.set(value, offset);
+			offset += value.length;
+			if (value.length) received(Math.min(offset, output.length - 1));
+		}
+		if (offset !== output.length) throw new IncompletePart(`Unexpected WebAssembly part size: ${offset} of ${output.length}`);
+	} catch (cause) {
+		void reader.cancel().catch(() => undefined);
+		throw cause;
+	} finally {
+		reader.releaseLock();
+	}
+}
+
+function retryDelay(response: Response | undefined, attempt: number): number | undefined {
+	const backoff = RETRY_DELAYS[attempt];
+	if (backoff === undefined || !response || response.ok) return backoff;
+	if (![408, 429, 500, 502, 503, 504].includes(response.status)) return;
+	const after = response.headers.get("Retry-After");
+	if (!after) return backoff;
+	// The Home worker asks for 5 seconds when storage is unavailable. Respect longer
+	// pauses by leaving the next attempt to the user instead of retrying too early.
+	const wait = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now();
+	if (Number.isFinite(wait) && wait <= 15000) return Math.max(wait, backoff);
+}
+
+async function readPart(url: string, output: Uint8Array, signal: AbortSignal, report: (bytes: number) => void, resume: boolean) {
+	const cached = resume ? undefined : await cachedWasm(url);
 	if (cached?.ok) {
-		const blob = await cached.blob().catch(() => undefined);
-		if (blob?.size === expected) return blob;
+		try {
+			await transfer(cached, output, signal, report);
+			return;
+		} catch {
+			// Ignore a partial or unreadable Cache Storage entry.
+		}
 	}
 
 	for (let attempt = 0; ; attempt++) {
@@ -40,61 +83,75 @@ async function readPart(url: string, expected: number, signal: AbortSignal, repo
 		const abort = () => request.abort();
 		signal.addEventListener("abort", abort, { once: true });
 		let timeout = setTimeout(abort, IDLE_MS);
-		let loaded = 0;
 		let response: Response | undefined;
+		let delay: number | undefined;
 		try {
-			response = await fetch(url, { signal: request.signal, cache: attempt || cached ? "reload" : "default" });
+			response = await fetch(url, { signal: request.signal, cache: attempt || cached || resume ? "reload" : "default" });
 			if (!response.ok) {
 				void response.body?.cancel().catch(() => undefined);
 				throw downloadError(response);
 			}
-			const part = await withProgress(response, (bytes) => {
+			await transfer(response, output, request.signal, (bytes) => {
 				clearTimeout(timeout);
 				timeout = setTimeout(abort, IDLE_MS);
-				loaded += bytes;
-				report(Math.min(loaded, expected - 1));
-			}).blob();
-			if (part.size !== expected) throw new TypeError(`Unexpected WebAssembly part size: ${part.size} of ${expected}`);
-			return part;
+				report(bytes);
+			});
+			return;
 		} catch (cause) {
 			signal.throwIfAborted();
-			// Don't retry missing assets, permission errors or a server-directed pause.
-			if (response && !response.ok) {
-				if (![408, 500, 502, 503, 504].includes(response.status) || response.headers.has("Retry-After")) throw cause;
-			} else if (!(cause instanceof TypeError || cause instanceof DOMException)) throw cause;
-			if (attempt >= RETRY_DELAYS.length) {
-				if (cause instanceof DOMException) throw new TypeError("WebAssembly transfer interrupted", { cause });
-				throw cause;
-			}
+			if ((!response || response.ok) && !(cause instanceof TypeError || cause instanceof DOMException)) throw cause;
+			delay = retryDelay(response, attempt);
+			if (delay === undefined) throw cause;
 		} finally {
 			clearTimeout(timeout);
 			signal.removeEventListener("abort", abort);
 		}
-		await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS[attempt]));
+		await new Promise((resolve) => setTimeout(resolve, delay));
 	}
 }
 
-export async function loadWasmParts(urls: string[], totalSize: number, partSize: number, progress?: (fraction: number) => void): Promise<Blob[]> {
-	const batch = new AbortController();
+type ResumeDownload = (part: number, reason: string) => Promise<void>;
+
+export async function loadWasmParts(urls: string[], totalSize: number, partSize: number, progress?: (fraction: number) => void, resume?: ResumeDownload) {
+	const bytes = new Uint8Array(totalSize);
+	const complete = new Set<number>();
+	const counted = urls.map(() => 0);
 	let total = 0;
-	const parts = urls.map(async (url, index) => {
-		const expected = Math.min(partSize, totalSize - index * partSize);
-		// Count the high-water mark once per part, even after an interrupted read.
-		let counted = 0;
-		const report = (bytes: number) => {
-			if (bytes <= counted) return;
-			total += bytes - counted;
-			counted = bytes;
-			progress?.(total / totalSize);
-		};
-		const blob = await readPart(url, expected, batch.signal, report);
-		report(blob.size);
-		return blob;
-	});
-	try {
-		return await Promise.all(parts);
-	} catch (error) {
-		batch.abort();
-		throw error;
+	let resuming = false;
+
+	// Retain completed slices across a manual retry. A fresh queue only contains
+	// missing parts, and uses a single connection at a time after repeated failures.
+	while (complete.size < urls.length) {
+		const batch = new AbortController();
+		const queue = urls.map((_, i) => i).filter((i) => !complete.has(i));
+		async function worker() {
+			while (!batch.signal.aborted) {
+				const i = queue.shift();
+				if (i === undefined) return;
+				const output = bytes.subarray(i * partSize, (i + 1) * partSize);
+				const report = (n: number) => {
+					if (n <= counted[i] || batch.signal.aborted) return;
+					total += n - counted[i];
+					counted[i] = n;
+					progress?.(total / totalSize);
+				};
+				try {
+					await readPart(urls[i], output, batch.signal, report, resuming);
+					batch.signal.throwIfAborted();
+					complete.add(i);
+					report(output.length);
+				} catch (cause) {
+					if (batch.signal.aborted) return;
+					batch.abort();
+					if (!resume) throw cause;
+					const http = cause instanceof Error && cause.cause instanceof Response ? cause.cause.status : undefined;
+					const reason = http ? `HTTP ${http}` : cause instanceof IncompletePart ? "size" : cause instanceof DOMException && cause.name === "AbortError" ? "timeout" : "network";
+					await resume(i + 1, reason);
+					resuming = true;
+				}
+			}
+		}
+		await Promise.all(Array.from({ length: resuming ? 1 : Math.min(3, urls.length) }, worker));
 	}
+	return bytes;
 }

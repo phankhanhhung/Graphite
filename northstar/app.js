@@ -28,6 +28,12 @@ const labels = {
     'Graphite needs WebGL 2 to draw. Enable graphics acceleration if available, restart the browser or open on a device that supports WebGL 2.',
   ],
   retry: ['Thử lại', 'Retry'],
+  download: ['Đã tạm dừng tải Graphite', 'Graphite download paused'],
+  part: ['Phần', 'Part'],
+  network: ['Kết nối bị gián đoạn', 'Connection interrupted'],
+  size: ['Dữ liệu nhận được không đủ hoặc sai kích thước', 'Incomplete or incorrectly sized response'],
+  timeout: ['Không nhận được dữ liệu trong 12 giây', 'No data received for 12 seconds'],
+  resume: ['Các phần đã tải xong vẫn được giữ. Thử lại để tải tiếp.', 'Completed parts are still available. Retry to continue.'],
   name: ['Tên tệp không hợp lệ', 'Invalid filename'], cancelled: ['Đã hủy lưu', 'Save cancelled'],
   stale: ['Tệp đã thay đổi. Hãy lưu thành bản mới.', 'File changed elsewhere. Save as a new file.'],
   invalid: ['Tệp Graphite không hợp lệ', 'Invalid Graphite file'], 'read-only': ['Chỉ đọc', 'Read only'],
@@ -51,7 +57,7 @@ const ui = `<style>
   dialog div{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid #485059}
   dialog span{flex:1;min-width:120px;overflow-wrap:anywhere}dialog>button{margin-top:12px;float:right}
   button[data-action=save]{color:#102d28;background:#76dfc0}button[data-action=save]:hover:enabled{background:#93edd1}
-  iframe{flex:1;display:block;width:100%;border:0;min-height:0;background:#222}
+  iframe:not([hidden]){flex:1;display:block;width:100%;border:0;min-height:0;background:#222}
   .graphics{margin:auto;max-width:30rem;padding:24px;text-align:center;line-height:1.6}
   .graphics h2{font-size:18px;margin:0}.graphics p{color:#ced7dc;margin:8px 0 18px}
   .graphics button{background:#76dfc0;color:#102d28}
@@ -116,8 +122,14 @@ export default {
       title.title = title.textContent
       status.textContent = t(state)
       status.dataset.state = state
-      graphics.hidden = state !== 'graphics'
-      if (!graphics.hidden) {
+      graphics.hidden = state !== 'graphics' && !s.paused
+      s.frame.hidden = !!s.paused
+      if (s.paused) {
+        const { part, count, reason } = s.paused
+        const message = Object.hasOwn(labels, reason) ? t(reason) : reason
+        graphics.querySelector('h2').textContent = t('download')
+        graphics.querySelector('p').textContent = `${t('part')} ${part}/${count} · ${message}. ${t('resume')}`
+      } else if (!graphics.hidden) {
         graphics.querySelector('h2').textContent = t('graphics')
         graphics.querySelector('p').textContent = t('graphicsHelp')
       }
@@ -225,6 +237,13 @@ export default {
         }
         if (id) s.bytes = await s.initial.open(id)
         if (!active(s)) return
+        frame.addEventListener('graphite-download-paused', event => {
+          if (!active(s) || s.ready || s.paused) return
+          event.preventDefault()
+          s.paused = event.detail
+          s.error = 'download'
+          show(s)
+        })
         frame.addEventListener('graphite-ready', event => {
           setTimeout(() => ready(s, event.detail), 0)
         }, { once: true })
@@ -263,8 +282,19 @@ export default {
     }
     const drafts = disk?.held && draftList(host, shadow.querySelector('dialog'), buttons.drafts, t)
     buttons.retry.onclick = () => {
+      if (active(current) && current.paused) {
+        const { retry } = current.paused
+        current.paused = null
+        current.error = null
+        show(current)
+        retry()
+        return
+      }
       if (current.error === 'graphics' && !current.ready) void start(current.path)
     }
+    window.addEventListener('online', () => {
+      if (current?.paused?.reason === 'network') buttons.retry.click()
+    }, { signal })
     buttons.new.onclick = () => current.ready ? current.editor.northstarNew(t('untitled')) : navigation.go('/graphite/new')
     buttons.open.onclick = async () => {
       const s = current

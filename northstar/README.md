@@ -21,7 +21,9 @@ Use an unpacked NorthStar test shell with a built Home. The optional Drive repo 
 
 `npm run build:remote` builds the engine and wrapper. The CLI assembles the version in `dist/version`. For frontend-only development after a full build, set `NORTHSTAR_FRONTEND_ONLY=1` before `ns build`. Set `NORTHSTAR_GRAPHITE=1` for Svelte checks inside frontend.
 
-In split builds, each WebAssembly download is checked against its expected byte length. An interrupted, incomplete or stalled part (12 seconds without progress) gets up to three retries after 0.5, 1.5 and 3 seconds. Completed parts stay in memory. The editor starts only after all parts arrive in order and WebAssembly initializes successfully.
+NorthStar downloads at most three 2 MiB WebAssembly parts at a time into one buffer. Each part must have the expected length. An interrupted, incomplete or stalled part (12 seconds without progress) gets up to three retries after 0.5, 1.5 and 3 seconds. A short Retry-After from the storage worker extends that wait.
+
+If downloads still fail, Retry resumes in the same frame one part at a time. Completed parts stay in memory until the frame closes. Keep the tab open to resume. The editor initializes only after all parts arrive and Drive writes stay disabled until the design is visible.
 
 ## File handling
 

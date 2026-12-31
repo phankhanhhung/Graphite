@@ -236,7 +236,8 @@ function wasmSize(): PluginOption {
 // Splits the Wasm binary into parts small enough for Cloudflare Pages' 25 MiB single-file limit, rejoined at runtime by `initWasm()` in `src/utility-functions/wasm-loader.ts`.
 // Only active when the `SPLIT_WASM` environment variable is set, which CI does for deployments; local builds keep the single file.
 function wasmSplitting(): PluginOption {
-	const PART_SIZE = 24 * 1024 * 1024;
+	// Keep retries small on unreliable connections, even when the CDN sends the assets uncompressed.
+	const PART_SIZE = (embedded ? 2 : 24) * 1024 * 1024;
 
 	let partCount = 1;
 

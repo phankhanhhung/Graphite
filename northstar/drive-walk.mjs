@@ -48,18 +48,25 @@ export async function walk({ page, shell }) {
     const url = route.request().url()
     requests.set(url, (requests.get(url) ?? 0) + 1)
     if (url.endsWith('-part1.wasm') && requests.get(url) === 1) return route.abort('failed')
+    if (url.endsWith('-part2.wasm') && requests.get(url) <= 4) {
+      return route.fulfill({ status: 200, contentType: 'application/wasm', body: Buffer.from('partial') })
+    }
     return route.fallback()
   }
   await page.route(wasm, interrupt)
   try {
     await row.locator('button.drive-name').click()
+    const retry = graphite.locator('[data-action=retry]')
+    await retry.waitFor({ timeout: 30000 })
+    shell.check('an interrupted download reports its part and cannot save', (await graphite.locator('.graphics').innerText()).includes('Phần 3/') &&
+      await graphite.locator('[data-action=save]').isDisabled() && await graphite.locator('[data-action=copy]').isDisabled())
+    await retry.click()
     frame = await openFrame()
   } finally {
     await page.unroute(wasm, interrupt)
   }
-  shell.check('reopening retries only the interrupted WASM part', requests.size > 1 &&
-    [...requests].some(([url, count]) => url.endsWith('-part1.wasm') && count === 2) &&
-    [...requests].every(([url, count]) => url.endsWith('-part1.wasm') || count === 1))
+  shell.check('automatic and manual retries retain the other WASM parts', requests.size > 3 &&
+    [...requests].every(([url, count]) => count === (url.endsWith('-part1.wasm') ? 2 : url.endsWith('-part2.wasm') ? 5 : 1)))
   shell.check('Drive opens the original layer', await shell.until(async () => await frame.locator('[data-layer]').count() === 1))
   await shell.shot('from-drive')
   await shell.open('/drive')

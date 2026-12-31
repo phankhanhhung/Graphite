@@ -43,7 +43,7 @@ test('a broken stream and a truncated last part recover in order without double-
   assert.equal(calls.length, 3)
   assert.equal(progress.at(-1), 6 / 8)
   await advance(1)
-  assert.equal(await new Blob(await result).text(), 'abcdefgh')
+  assert.equal(new TextDecoder().decode(await result), 'abcdefgh')
   assert.deepEqual(calls.filter(([, cache]) => cache === 'reload').map(([url]) => url).sort(), ['last', 'middle'])
   assert.equal(calls.length, 5)
   assert.ok(progress.every((p, i) => p > (progress[i - 1] ?? 0) && p <= 1))
@@ -59,7 +59,7 @@ test('reuse the complete cached part and bypass the cache for a partial one', as
   globalThis.caches = { match: async url => new Response(url === 'first' ? 'ab' : 'de') }
   const { calls } = network(t, ok)
   const parts = await loadWasmParts(['first', 'last'], 5, 3)
-  assert.equal(await new Blob(parts).text(), 'abcde')
+  assert.equal(new TextDecoder().decode(parts), 'abcde')
   assert.deepEqual(calls, [['first', 'reload']])
 })
 
@@ -88,7 +88,7 @@ test('a stalled request is aborted after 12 idle seconds and retried', async t =
   await advance(1)
   assert.equal(first.aborted, true)
   await advance(500)
-  assert.equal((await result)[0].size, 3)
+  assert.equal((await result).length, 3)
   assert.equal(calls.length, 2)
 })
 
@@ -96,7 +96,7 @@ test('retry a temporary server error', async t => {
   const { calls, advance } = network(t, (_, signal, n) => n === 1 ? new Response(null, { status: 503 }) : ok())
   const result = loadWasmParts(['a'], 3, 3)
   await advance(500)
-  assert.equal(await (await result)[0].text(), 'abc')
+  assert.equal(new TextDecoder().decode(await result), 'abc')
   assert.deepEqual(calls, [['a', 'default'], ['a', 'reload']])
 })
 
@@ -114,3 +114,50 @@ for (const status of [403, 404, 503]) {
     assert.equal(calls.length, 2)
   })
 }
+
+test('wait for the storage worker to recover before retrying its 503', async t => {
+  const { calls, advance } = network(t, (_, signal, n) => n === 1
+    ? new Response(null, { status: 503, headers: { 'Retry-After': '5' } }) : ok())
+  const result = loadWasmParts(['a'], 3, 3)
+  await advance(4999)
+  assert.equal(calls.length, 1)
+  await advance(1)
+  assert.equal(new TextDecoder().decode(await result), 'abc')
+  assert.equal(calls.length, 2)
+})
+
+test('resume in place after repeated interruption, retaining every verified slice', async t => {
+  let resume
+  const { calls, advance } = network(t, (url, signal, n) => {
+    if (url === 'b' && n <= 6) return new Response('x')
+    return new Response(url.repeat(3))
+  })
+  const progress = []
+  const result = loadWasmParts(['a', 'b', 'c'], 9, 3, n => progress.push(n), (part, reason) => {
+    assert.equal(part, 2)
+    assert.equal(reason, 'size')
+    return new Promise(resolve => { resume = resolve })
+  })
+  for (const ms of [500, 1500, 3000]) await advance(ms)
+  assert.equal(calls.length, 6)
+  assert.equal(progress.at(-1), 7 / 9)
+  resume()
+  assert.equal(new TextDecoder().decode(await result), 'aaabbbccc')
+  assert.deepEqual(calls.at(-1), ['b', 'reload'])
+  assert.equal(calls.length, 7)
+  assert.equal(progress.at(-1), 1)
+})
+
+test('bound parallel downloads even when the build contains many small slices', async t => {
+  let inFlight = 0, peak = 0
+  network(t, async url => {
+    peak = Math.max(peak, ++inFlight)
+    await settle()
+    inFlight--
+    return new Response(url)
+  })
+  const urls = [...'abcdefghijk']
+  const bytes = await loadWasmParts(urls, urls.length, 1)
+  assert.equal(new TextDecoder().decode(bytes), urls.join(''))
+  assert.equal(peak, 3)
+})
