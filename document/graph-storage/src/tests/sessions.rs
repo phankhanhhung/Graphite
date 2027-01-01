@@ -23,6 +23,44 @@ fn step(session: &mut Session, op: RegistryDelta) -> Rev {
 	rev
 }
 
+#[test]
+fn flat_export_matches_both_bootstraps_without_mutating_the_session() {
+	let mut live = Session::with_identity(PeerId(3), UserId(4));
+	let compare = |session: &Session| {
+		let (peer, user) = (session.peer(), session.user());
+		let first = Session::bootstrap_from_registry(peer, user, session.registry().without_tombstones()).unwrap();
+		let expected = Session::bootstrap_from_registry(peer, user, first.registry().clone()).unwrap();
+		let (snapshot, head, clock) = session.flat_export_snapshot().unwrap();
+		assert_eq!(&snapshot, expected.registry());
+		assert_eq!(head, expected.head_rev());
+		assert_eq!(clock, expected.clock_counter());
+	};
+	compare(&live);
+	step(&mut live, add_network(5));
+	let node = Node::new(NetworkId(5), Implementation::Network(NetworkId(5)), 0);
+	step(&mut live, RegistryDelta::AddNode { id: NodeId(7), node });
+	step(&mut live, set_attribute("renamed", 17));
+	let hash = ResourceHash::from(b"embedded".as_slice());
+	let entry = ResourceEntry::embedded(hash, PeerId(3), TimeStamp::ORIGIN);
+	step(&mut live, RegistryDelta::AddResource { id: ResourceId::new(), entry });
+	step(&mut live, add_network(8));
+	step(
+		&mut live,
+		RegistryDelta::RemoveNetwork {
+			id: NetworkId(8),
+			snapshot: Network::default(),
+		},
+	);
+	live.stage_ops([set_attribute("pending", 27)]).unwrap();
+	let original = live.clone();
+	compare(&live);
+	assert_eq!(live.registry(), original.registry());
+	assert_eq!(live.head_rev(), original.head_rev());
+	assert_eq!(live.clock_counter(), original.clock_counter());
+	let pending = |s: &Session| s.hot_log().iter().map(|op| (op.sequence, op.timestamp)).collect::<Vec<_>>();
+	assert_eq!(pending(&live), pending(&original));
+}
+
 fn sync(from: &mut Session, to: &mut Session) -> MergeOutcome {
 	let deltas = from.deltas_unknown_to(to.known_revs());
 	to.merge(deltas).expect("merge")

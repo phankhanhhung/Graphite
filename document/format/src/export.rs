@@ -11,7 +11,7 @@ use graphene_resource::{LoadResource, Resource, ResourceHash};
 use crate::SessionState;
 use crate::error::Error;
 use crate::layout::Layout;
-use crate::{Gsd, MANIFEST_CODEC, METADATA_CODEC, encode_facts, io, restore_cursor};
+use crate::{Gsd, MANIFEST_CODEC, METADATA_CODEC, encode_facts, io};
 use document_graph_storage::{Session, Sorted};
 
 /// Export wrapping. Payloads keep the working copy's recorded per-payload codecs (see
@@ -149,7 +149,8 @@ impl<L: Layout> Gsd<L> {
 		// Resources to embed as bytes: every `Embedded` entry, plus link-only ones when
 		// `embed_all_resources`. Bytes already in the working copy are written by the copy-through pass
 		// below, so only the gap is loaded from the byte store here.
-		let mut export_session = self.session.clone();
+		// Most exports can read the snapshot in place. Only promoting links mutates it.
+		let mut export_session = std::borrow::Cow::Borrowed(&self.session);
 		let mut hashes_from_store: Vec<ResourceHash> = Vec::new();
 		let mut links_to_promote: Vec<document_graph_storage::ResourceId> = Vec::new();
 		for (id, entry) in &export_session.registry().resources {
@@ -179,7 +180,9 @@ impl<L: Layout> Gsd<L> {
 			};
 			embedded_bytes.push((hash, resource));
 		}
-		export_session.embed_resource_sources(links_to_promote)?;
+		if !links_to_promote.is_empty() {
+			export_session.to_mut().embed_resource_sources(links_to_promote)?;
+		}
 
 		// If the export includes history, also embed every resource referenced by the history.
 		if options.include_history {
@@ -203,12 +206,12 @@ impl<L: Layout> Gsd<L> {
 		let flat = if options.include_history {
 			None
 		} else {
-			let (peer, user) = (self.session.peer(), self.session.user());
-			let restamped = Session::bootstrap_from_registry(peer, user, export_session.registry().without_tombstones())?.registry().clone();
-			let mut flat = Session::bootstrap_from_registry(peer, user, restamped)?;
-			restore_cursor(&mut flat, &session_state);
-			session_state = self.exported_session_state(&flat);
-			Some(flat)
+			let (snapshot, head, clock) = export_session.flat_export_snapshot()?;
+			// Keep the persisted cursor and view state, just as restore_cursor does on open.
+			session_state.head_rev = head;
+			session_state.redo_stack.clear();
+			session_state.clock_counter = session_state.clock_counter.max(clock);
+			Some(snapshot)
 		};
 
 		sink.write_entry(&io::path_for(self.layout.session_basename(), codecs.session), &codecs.session.write_single(&Sorted(&session_state))?)?;
@@ -220,7 +223,7 @@ impl<L: Layout> Gsd<L> {
 		if options.include_registry {
 			// With history, the persisted snapshot is the retired registry and the hot log layers on top (mirrors `Session::load`).
 			let snapshot = match &flat {
-				Some(flat) => flat.registry(),
+				Some(flat) => flat,
 				None => export_session.retired_registry(),
 			};
 			sink.write_entry(&io::path_for(self.layout.registry_basename(), codecs.registry), &codecs.registry.write_single(&Sorted(snapshot))?)?;
@@ -261,11 +264,11 @@ impl<L: Layout> Gsd<L> {
 
 		match &flat {
 			Some(flat) => {
-				let named = flat.registry().resources.values().filter_map(|entry| entry.hash);
+				let named = flat.resources.values().filter_map(|entry| entry.hash);
 				for hash in named.filter(|hash| working_copy_hashes.contains(hash)) {
 					entries.insert(self.layout.resource_path(&hash), None);
 				}
-				for hash in flat.registry().blob_hashes() {
+				for hash in flat.blob_hashes() {
 					let record = self.blobs.full_record(&hash).ok_or(Error::MissingResource(hash.into()))?;
 					entries.insert(self.layout.blob_path(&hash), Some(Resource::new_unchecked(record, hash.into())));
 				}

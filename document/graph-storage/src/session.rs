@@ -1277,6 +1277,31 @@ impl Session {
 		Ok(session)
 	}
 
+	/// The registry, head and clock of a history-free export. Reopen bootstraps
+	/// from the restamped registry, so its revision chain is derived on the
+	/// second pass. Do not materialize two undo logs and duplicate working
+	/// registries that would be thrown away before writing the archive.
+	pub fn flat_export_snapshot(&self) -> Result<(Registry, Option<Rev>, u64), CrdtError> {
+		let replay = |registry: &Registry, compute_head: bool| -> Result<_, CrdtError> {
+			let mut document = Document::empty(self.peer(), self.user());
+			// Diffing from empty reads only live entities, excluding tombstones.
+			for op in crate::delta::compute_deltas(&Registry::default(), registry) {
+				let timestamp = document.clock.tick();
+				if compute_head {
+					document.head = Some(crate::ids::compute_rev(document.head, timestamp.peer, timestamp, &op));
+				}
+				document.apply_op_with(RegistryTarget::Retired, op, timestamp, ApplyMode::Strict)?;
+			}
+			if document.head.is_some() {
+				// bootstrap_from_registry marks the completed interaction with one tick.
+				document.clock.tick();
+			}
+			Ok((document.retired_snapshot, document.head, document.clock.counter))
+		};
+		let (restamped, _, _) = replay(self.registry(), false)?;
+		replay(&restamped, true)
+	}
+
 	/// Retired deltas in append order, which is a valid replay order (parents before children).
 	pub fn history(&self) -> impl Iterator<Item = &Delta> + '_ {
 		self.document.history.iter()

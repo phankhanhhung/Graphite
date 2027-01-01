@@ -1493,7 +1493,9 @@ impl MessageHandler<DocumentMessage, DocumentMessageContext<'_>> for DocumentMes
 					let left_part_out = (!is_whole).then(|| to_document(DocumentMessage::SaveLeftPartOut));
 					// Drive acknowledges the write asynchronously. Never replace a complete file with a partial recovery export.
 					if cfg!(feature = "northstar") && !is_whole {
-						return to_document(DocumentMessage::SaveEndedWithoutFile { error: Some("Incomplete export. Drive was left unchanged.".into()) });
+						return to_document(DocumentMessage::SaveEndedWithoutFile {
+							error: Some("Incomplete export. Drive was left unchanged.".into()),
+						});
 					}
 					let saved = (is_web && !cfg!(feature = "northstar")).then(|| to_document(DocumentMessage::SavedDocument { path: None }));
 					Message::Batched {
@@ -1542,7 +1544,7 @@ impl MessageHandler<DocumentMessage, DocumentMessageContext<'_>> for DocumentMes
 			DocumentMessage::SaveEndedWithoutFile { error } => {
 				let Some(save) = self.save_underway.take() else { return };
 
-				// A failed write may have damaged the previous file, and the saved hash misses some edits, like layer names
+				// A failed write may have damaged the previous file. Keep the in-memory version recoverable.
 				if error.is_some() || !self.with_current_state(|document| document.is_unchanged_since(&save, &resource_storage.resources_mut())) {
 					self.set_save_state(false);
 				}
@@ -3552,10 +3554,11 @@ impl DocumentMessageHandler {
 		self.history.can_redo()
 	}
 
-	/// What saving compares to tell whether the document changed since it was saved: its graph and its guides.
+	/// Edits to the graph, display names and guides affect the saved document.
 	pub fn current_hash(&self) -> u64 {
 		let mut hasher = std::hash::DefaultHasher::new();
 		std::hash::Hash::hash(&self.network_interface.document_network().current_hash(), &mut hasher);
+		self.network_interface.hash_display_names(&mut hasher);
 		self.guides.hash_into(&mut hasher);
 		std::hash::Hasher::finish(&hasher)
 	}
@@ -3580,6 +3583,7 @@ impl DocumentMessageHandler {
 
 		let mut hasher = Blake3Hasher(blake3::Hasher::new());
 		self.network_interface.document_network().cache_hash(&mut hasher);
+		self.network_interface.hash_display_names(&mut hasher);
 		self.guides.hash_into(&mut hasher);
 		hasher.0.finalize().to_hex().to_string()
 	}

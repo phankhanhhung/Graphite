@@ -142,6 +142,43 @@ impl NodeNetworkInterface {
 		self.query(network_path, "node_metadata", |view| view.node_metadata(node_id))
 	}
 
+	/// Layer and artboard names belong to editor metadata, outside the render graph.
+	/// Visit only named nodes and nested networks in stable ID order. Selection,
+	/// zoom and other view state must not make the document dirty.
+	pub(crate) fn hash_display_names(&self, state: &mut impl Hasher) {
+		fn visit(network: &NodeNetworkMetadata, state: &mut impl Hasher) {
+			let metadata = &network.persistent_metadata;
+			let mut named = metadata
+				.node_metadata
+				.iter()
+				.filter(|(_, node)| {
+					let node = &node.persistent_metadata;
+					!node.display_name.is_empty() || node.network_metadata.is_some()
+				})
+				.collect::<Vec<_>>();
+			named.sort_unstable_by_key(|(id, _)| **id);
+			for (id, node) in named {
+				let node = &node.persistent_metadata;
+				0_u8.hash(state);
+				id.hash(state);
+				node.display_name.hash(state);
+				if let Some(nested) = &node.network_metadata {
+					visit(nested, state);
+					1_u8.hash(state);
+				}
+			}
+			let mut definitions = metadata.definitions.iter().collect::<Vec<_>>();
+			definitions.sort_unstable_by_key(|(id, _)| **id);
+			for (id, definition) in definitions {
+				2_u8.hash(state);
+				id.hash(state);
+				visit(definition, state);
+				3_u8.hash(state);
+			}
+		}
+		visit(&self.network_metadata, state);
+	}
+
 	pub fn document_network_metadata(&self) -> &NodeNetworkMetadata {
 		&self.network_metadata
 	}

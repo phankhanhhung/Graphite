@@ -548,6 +548,30 @@ async fn edits_made_during_a_save_stay_unsaved() {
 }
 
 #[tokio::test]
+async fn renaming_a_saved_layer_changes_the_saved_state_until_undo_or_acknowledgement() {
+	let mut editor = EditorTestUtils::create();
+	let id = new_document(&mut editor, "Names");
+	editor.draw_rect(0., 0., 100., 100.).await;
+	send(&mut editor, id, DocumentMessage::SaveDocument).unwrap();
+	finish_save(&mut editor, id);
+	let original = editor.active_document().saved_state_hash();
+	assert!(editor.active_document().is_saved());
+
+	rename_first_layer(&mut editor);
+	assert!(!editor.active_document().is_saved());
+	assert_ne!(editor.active_document().saved_state_hash(), original);
+	editor.handle_message(DocumentMessage::Undo).await;
+	assert!(editor.active_document().is_saved());
+	editor.handle_message(DocumentMessage::Redo).await;
+	assert!(!editor.active_document().is_saved());
+
+	send(&mut editor, id, DocumentMessage::SaveDocument).unwrap();
+	assert!(!editor.active_document().is_saved());
+	finish_save(&mut editor, id);
+	assert!(editor.active_document().is_saved());
+}
+
+#[tokio::test]
 async fn a_layer_renamed_during_a_save_stays_unsaved_after_undoing_a_later_edit() {
 	let mut editor = EditorTestUtils::create();
 	let document_id = new_document(&mut editor, "Unsaved");

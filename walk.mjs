@@ -201,6 +201,13 @@ export async function walk({ page, shell }) {
   check('reopening restores the rectangle', await until(async () => await count(frame) === 1))
   check('Drive, tab and layer names round-trip verbatim', await shell.in('.name').innerText() === fileName &&
     await frame.locator('[data-tab]').getByText(fileName, { exact: true }).count() === 1 && await layerName(frame).inputValue() === 'Save')
+  await status('synced').waitFor()
+  const renamed = 'Lớp – Đà Nẵng'
+  await frame.locator('.layer-name').first().dblclick()
+  await layerName(frame).fill(renamed)
+  await layerName(frame).press('Enter')
+  check('renaming a saved layer marks it unsaved without writing to Drive',
+    await until(() => status('edited').isVisible()) && drive.files().find(f => f.id === file.id)?.revisions === 1)
   await language('en')
   const sample = 'Tiếng Việt – Nguyễn Thị Ánh, đường phố'
   const area = frame.locator('[data-viewport]').first()
@@ -223,6 +230,8 @@ export async function walk({ page, shell }) {
   check('saving the second layer advances the same file', await until(() => drive.files().some(f => f.id === file.id && f.revisions === 2)))
   frame = await open(path)
   check('both layers survive reload', await until(async () => await count(frame) === 2))
+  check('the saved layer name survives reopening', await frame.locator('[data-layer-name-input]')
+    .evaluateAll((inputs, label) => inputs.some(input => input.value === label), renamed))
   await language('vi')
   await frame.locator('[data-layer]').filter({ has: frame.locator('[data-layer-name-input]:placeholder-shown') }).first().locator('.layer-name').click()
   check('reopened text retains every accent', await until(async () => (await textValue(frame)).includes(sample)))
