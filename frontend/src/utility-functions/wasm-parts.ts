@@ -31,9 +31,8 @@ export function downloadError(response: Response): Error {
 // don't pipe large downloads through Response.blob() and a second response in Chrome.
 class IncompletePart extends TypeError {}
 
-async function transfer(response: Response, output: Uint8Array, signal: AbortSignal, received: (n: number) => void) {
-	const reader = response.body?.getReader();
-	if (!reader) throw new IncompletePart("Missing WebAssembly body");
+async function readInto(body: ReadableStream<Uint8Array>, output: Uint8Array, signal: AbortSignal, received: (n: number) => void) {
+	const reader = body.getReader();
 	let offset = 0;
 	try {
 		for (;;) {
@@ -43,15 +42,35 @@ async function transfer(response: Response, output: Uint8Array, signal: AbortSig
 			if (value.length > output.length - offset) throw new IncompletePart("Oversized WebAssembly part");
 			output.set(value, offset);
 			offset += value.length;
-			if (value.length) received(Math.min(offset, output.length - 1));
+			if (value.length) received(offset);
 		}
-		if (offset !== output.length) throw new IncompletePart(`Unexpected WebAssembly part size: ${offset} of ${output.length}`);
+		return offset;
 	} catch (cause) {
 		void reader.cancel().catch(() => undefined);
 		throw cause;
 	} finally {
 		reader.releaseLock();
 	}
+}
+
+async function transfer(response: Response, gzip: boolean, output: Uint8Array, signal: AbortSignal, received: (n: number) => void) {
+	let body = response.body;
+	if (!body) throw new IncompletePart("Missing WebAssembly body");
+	if (gzip) {
+		// WebKit can crash when parallel network streams feed its gzip decoder.
+		// Bound each compressed part (including overhead for incompressible data)
+		// and keep the idle timer alive without counting compressed bytes twice.
+		const packed = new Uint8Array(output.length + 65536);
+		const size = await readInto(body, packed, signal, () => received(0));
+		body = new ReadableStream({
+			start(controller) {
+				controller.enqueue(packed.subarray(0, size));
+				controller.close();
+			},
+		}).pipeThrough(new DecompressionStream("gzip"));
+	}
+	const size = await readInto(body, output, signal, (n) => received(Math.min(n, output.length - 1)));
+	if (size !== output.length) throw new IncompletePart(`Unexpected WebAssembly part size: ${size} of ${output.length}`);
 }
 
 function retryDelay(response: Response | undefined, attempt: number): number | undefined {
@@ -67,10 +86,11 @@ function retryDelay(response: Response | undefined, attempt: number): number | u
 }
 
 async function readPart(url: string, output: Uint8Array, signal: AbortSignal, report: (bytes: number) => void, resume: boolean, speculative?: () => boolean) {
+	const gzip = url.endsWith(".wasm.gz");
 	const cached = resume ? undefined : await cachedWasm(url);
 	if (cached?.ok) {
 		try {
-			await transfer(cached, output, signal, report);
+			await transfer(cached, gzip, output, signal, report);
 			return;
 		} catch {
 			// Ignore a partial or unreadable Cache Storage entry.
@@ -91,7 +111,7 @@ async function readPart(url: string, output: Uint8Array, signal: AbortSignal, re
 				void response.body?.cancel().catch(() => undefined);
 				throw downloadError(response);
 			}
-			await transfer(response, output, request.signal, (bytes) => {
+			await transfer(response, gzip, output, request.signal, (bytes) => {
 				clearTimeout(timeout);
 				timeout = setTimeout(abort, IDLE_MS);
 				report(bytes);

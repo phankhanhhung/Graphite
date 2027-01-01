@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate as settle } from 'node:timers/promises'
+import { gzipSync } from 'node:zlib'
 import { loadWasmParts, prepareWasm } from '../frontend/src/utility-functions/wasm-parts.ts'
 
 const ok = () => new Response('abc')
@@ -206,4 +207,61 @@ test('leaving during a slow read aborts every in-flight part and cannot start an
   assert.equal(calls.length, 3)
   assert.ok(active.every(s => s.aborted))
   await assert.rejects(engine.take(undefined, assert.fail), { name: 'AbortError' })
+})
+
+test('download fragmented gzip once per part and report only expanded bytes', async t => {
+  const { calls } = network(t, url => {
+    const bytes = gzipSync(url === 'a.wasm.gz' ? 'abc' : 'de')
+    return new Response(new ReadableStream({
+      start(controller) {
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte))
+        controller.close()
+      },
+    }))
+  })
+  const progress = []
+  const result = await loadWasmParts(['a.wasm.gz', 'b.wasm.gz'], 5, 3, p => progress.push(p))
+  assert.equal(new TextDecoder().decode(result), 'abcde')
+  assert.equal(calls.length, 2)
+  assert.ok(progress.every((p, i) => p > (progress[i - 1] ?? 0) && p <= 1))
+  assert.equal(progress.at(-1), 1)
+})
+
+test('retry only damaged gzip slices, with limits before and after decoding', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, { cache }) => {
+    calls.push([url, cache])
+    if (cache === 'reload') return new Response(gzipSync('abc'))
+    if (url === 'broken.wasm.gz') return new Response(gzipSync('abc').subarray(0, -1))
+    if (url === 'packed.wasm.gz') return new Response(new Uint8Array(65540))
+    if (url === 'expanded.wasm.gz') return new Response(gzipSync('abcd'))
+    return new Response(gzipSync('xyz'))
+  })
+  const parts = ['ok', 'broken', 'packed', 'expanded'].map(s => s + '.wasm.gz')
+  const result = await loadWasmParts(parts, 12, 3)
+  assert.equal(new TextDecoder().decode(result), 'xyzabcabcabc')
+  assert.equal(calls.length, 7)
+  assert.deepEqual(calls.filter(([, cache]) => cache === 'reload').map(([url]) => url).sort(), parts.slice(1).sort())
+})
+
+test('compressed network chunks reset the idle timeout and cancellation stops loading', async t => {
+  let feed, request
+  const { calls, advance } = network(t, (_, signal) => {
+    request = signal
+    return new Response(new ReadableStream({
+      start(controller) {
+        feed = controller
+        signal.addEventListener('abort', () => controller.error(signal.reason), { once: true })
+      },
+    }))
+  })
+  const engine = prepareWasm(['a.wasm.gz'], 8, 8)
+  await advance(8000)
+  feed.enqueue(Uint8Array.of(31, 139))
+  await advance(8000)
+  assert.equal(request.aborted, false)
+  engine.cancel()
+  await assert.rejects(engine.take(undefined, assert.fail), { name: 'AbortError' })
+  assert.equal(request.aborted, true)
+  assert.equal(calls.length, 1)
 })
