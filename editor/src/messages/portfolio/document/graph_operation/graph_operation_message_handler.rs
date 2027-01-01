@@ -870,11 +870,11 @@ fn import_usvg_node(modify_inputs: &mut ModifyInputsContext, node: &usvg::Node, 
 
 			// Enable import mode: skips expensive is_acyclic checks and per-node cache invalidation
 			// during wiring since we're building a known tree structure where cycles are impossible
-			modify_inputs.import = true;
+			modify_inputs.import_next = Some(NodeId::new());
 
 			let child_extents_svg_order = import_svg_children(modify_inputs, group.children(), layer, gradient_info, &mut group_extents_map);
 
-			modify_inputs.import = false;
+			modify_inputs.import_next = None;
 			modify_inputs.layer_node = Some(layer);
 			apply_usvg_group_compositing(modify_inputs, group);
 
@@ -915,7 +915,10 @@ fn import_svg_children(
 	if children.len() <= SVG_STACK_LIMIT {
 		return children
 			.iter()
-			.filter_map(|child| import_usvg_node_inner(modify_inputs, child, NodeId::new(), parent, 0, gradient_info, group_extents_map))
+			.filter_map(|child| {
+				let id = modify_inputs.fresh_node_id();
+				import_usvg_node_inner(modify_inputs, child, id, parent, 0, gradient_info, group_extents_map)
+			})
 			.collect();
 	}
 
@@ -925,7 +928,8 @@ fn import_svg_children(
 		if !chunk.iter().any(usvg_node_makes_layer) {
 			continue;
 		}
-		let folder = modify_inputs.create_layer(NodeId::new());
+		let id = modify_inputs.fresh_node_id();
+		let folder = modify_inputs.create_layer(id);
 		modify_inputs.network_interface.move_layer_to_stack_for_import(folder, parent, 0, &[]);
 		let contents = import_svg_children(modify_inputs, chunk, folder, gradient_info, group_extents_map);
 		extents.push(svg_group_extent(&contents));

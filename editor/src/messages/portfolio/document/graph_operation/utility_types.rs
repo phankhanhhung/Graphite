@@ -35,8 +35,10 @@ pub struct ModifyInputsContext<'a> {
 	pub responses: &'a mut VecDeque<Message>,
 	// Cannot be LayerNodeIdentifier::ROOT_PARENT
 	pub layer_node: Option<LayerNodeIdentifier>,
-	/// When true, uses lightweight import paths that skip expensive checks during bulk import.
-	pub import: bool,
+	/// The next candidate in a fresh, randomly based run of IDs for this SVG import.
+	/// Nearby IDs keep related nodes together in the sorted registry and compress well in both
+	/// copies of the drawing. Never relabel existing nodes or reuse a caller-supplied layer ID.
+	pub(super) import_next: Option<NodeId>,
 }
 
 impl<'a> ModifyInputsContext<'a> {
@@ -46,7 +48,7 @@ impl<'a> ModifyInputsContext<'a> {
 			network_interface,
 			responses,
 			layer_node: None,
-			import: false,
+			import_next: None,
 		}
 	}
 
@@ -64,6 +66,19 @@ impl<'a> ModifyInputsContext<'a> {
 		let mut document = Self::new(network_interface, responses);
 		document.layer_node = Some(layer);
 		Some(document)
+	}
+
+	pub(super) fn fresh_node_id(&mut self) -> NodeId {
+		let Some(next) = &mut self.import_next else { return NodeId::new() };
+		let nodes = &self.network_interface.document_network().nodes;
+		loop {
+			let id = *next;
+			// Skip the reserved endpoints even for an import starting near the end of u64.
+			next.0 = next.0.wrapping_add(1);
+			if id.0 != 0 && id.0 != u64::MAX && !nodes.contains_key(&id) {
+				return id;
+			}
+		}
 	}
 
 	/// Creates a new layer and adds it to the document network. network_interface.move_layer_to_stack should be called after
@@ -97,7 +112,7 @@ impl<'a> ModifyInputsContext<'a> {
 
 		let boolean_id = NodeId::new();
 		self.network_interface.insert_node(boolean_id, boolean, &[]);
-		self.network_interface.move_node_to_chain_start(&boolean_id, layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&boolean_id, layer, &[], self.import_next.is_some());
 	}
 
 	pub fn insert_blend_data(&mut self, layer: LayerNodeIdentifier, count: i64) -> NodeId {
@@ -107,7 +122,7 @@ impl<'a> ModifyInputsContext<'a> {
 
 		let blend_id = NodeId::new();
 		self.network_interface.insert_node(blend_id, blend, &[]);
-		self.network_interface.move_node_to_chain_start(&blend_id, layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&blend_id, layer, &[], self.import_next.is_some());
 
 		blend_id
 	}
@@ -119,7 +134,7 @@ impl<'a> ModifyInputsContext<'a> {
 
 		let morph_id = NodeId::new();
 		self.network_interface.insert_node(morph_id, morph, &[]);
-		self.network_interface.move_node_to_chain_start(&morph_id, layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&morph_id, layer, &[], self.import_next.is_some());
 
 		morph_id
 	}
@@ -132,7 +147,7 @@ impl<'a> ModifyInputsContext<'a> {
 			.default_node_template();
 		let origins_to_polyline_id = NodeId::new();
 		self.network_interface.insert_node(origins_to_polyline_id, origins_to_polyline, &[]);
-		self.network_interface.move_node_to_chain_start(&origins_to_polyline_id, layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&origins_to_polyline_id, layer, &[], self.import_next.is_some());
 
 		// Add Smooth Anchors node (between Origins to Polyline and Path), with spread=1 and preserve_existing=false
 		let smooth_anchors = resolve_proto_node_type(graphene_std::vector::smooth_anchors::IDENTIFIER)
@@ -140,7 +155,7 @@ impl<'a> ModifyInputsContext<'a> {
 			.node_template_input_override([None, Some(NodeInput::value(TaggedValue::Number(1.), false)), Some(NodeInput::value(TaggedValue::Bool(false), false))]);
 		let smooth_anchors_id = NodeId::new();
 		self.network_interface.insert_node(smooth_anchors_id, smooth_anchors, &[]);
-		self.network_interface.move_node_to_chain_start(&smooth_anchors_id, layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&smooth_anchors_id, layer, &[], self.import_next.is_some());
 
 		// Add Path node to chain start (closest to the Merge node)
 		let path = resolve_proto_node_type(graphene_std::vector::path::IDENTIFIER)
@@ -148,7 +163,7 @@ impl<'a> ModifyInputsContext<'a> {
 			.default_node_template();
 		let path_id = NodeId::new();
 		self.network_interface.insert_node(path_id, path, &[]);
-		self.network_interface.move_node_to_chain_start(&path_id, layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&path_id, layer, &[], self.import_next.is_some());
 
 		path_id
 	}
@@ -161,9 +176,9 @@ impl<'a> ModifyInputsContext<'a> {
 		let shape = resolve_proto_node_type(graphene_std::vector::path::IDENTIFIER)
 			.expect("Path node does not exist")
 			.node_template_input_override([None, Some(NodeInput::value(TaggedValue::VectorModification(modification), false))]);
-		let shape_id = NodeId::new();
+		let shape_id = self.fresh_node_id();
 		self.network_interface.insert_node(shape_id, shape, &[]);
-		self.network_interface.move_node_to_chain_start(&shape_id, layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&shape_id, layer, &[], self.import_next.is_some());
 
 		// Each node lands downstream of the ones before it, and the downstream one of the Fill and Stroke paints on top
 		let fill = include_fill.then_some(graphene_std::vector_nodes::fill::IDENTIFIER);
@@ -171,9 +186,9 @@ impl<'a> ModifyInputsContext<'a> {
 		let paint_nodes = if stroke_below_fill { [stroke, fill] } else { [fill, stroke] };
 		for identifier in paint_nodes.into_iter().flatten() {
 			let paint_node = resolve_proto_node_type(identifier).expect("Fill and Stroke nodes exist").default_node_template();
-			let paint_node_id = NodeId::new();
+			let paint_node_id = self.fresh_node_id();
 			self.network_interface.insert_node(paint_node_id, paint_node, &[]);
-			self.network_interface.move_node_to_chain_start(&paint_node_id, layer, &[], self.import);
+			self.network_interface.move_node_to_chain_start(&paint_node_id, layer, &[], self.import_next.is_some());
 		}
 
 		// Ensure the transform node occurs after the stroke node.
@@ -181,9 +196,9 @@ impl<'a> ModifyInputsContext<'a> {
 			let transform = resolve_proto_node_type(graphene_std::transform_nodes::transform::IDENTIFIER)
 				.expect("Transform node does not exist")
 				.default_node_template();
-			let transform_id = NodeId::new();
+			let transform_id = self.fresh_node_id();
 			self.network_interface.insert_node(transform_id, transform, &[]);
-			self.network_interface.move_node_to_chain_start(&transform_id, layer, &[], self.import);
+			self.network_interface.move_node_to_chain_start(&transform_id, layer, &[], self.import_next.is_some());
 		}
 	}
 
@@ -217,23 +232,23 @@ impl<'a> ModifyInputsContext<'a> {
 
 		// Build the chain `Text -> Text to Vector -> Transform -> Fill -> layer`
 		// TODO: Leave out the 'Text to Vector' node, keeping the text native, once the new compiler is the default and converts text where vector content is needed
-		let text_id = NodeId::new();
+		let text_id = self.fresh_node_id();
 		self.network_interface.insert_node(text_id, text, &[]);
-		self.network_interface.move_node_to_chain_start(&text_id, layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&text_id, layer, &[], self.import_next.is_some());
 
 		self.responses.add(DocumentMessage::Resource(ResourceMessage::AddFont { resource_id: font_resource_id, font }));
 
-		let text_to_vector_id = NodeId::new();
+		let text_to_vector_id = self.fresh_node_id();
 		self.network_interface.insert_node(text_to_vector_id, text_to_vector, &[]);
-		self.network_interface.move_node_to_chain_start(&text_to_vector_id, layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&text_to_vector_id, layer, &[], self.import_next.is_some());
 
-		let transform_id = NodeId::new();
+		let transform_id = self.fresh_node_id();
 		self.network_interface.insert_node(transform_id, transform, &[]);
-		self.network_interface.move_node_to_chain_start(&transform_id, layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&transform_id, layer, &[], self.import_next.is_some());
 
-		let fill_id = NodeId::new();
+		let fill_id = self.fresh_node_id();
 		self.network_interface.insert_node(fill_id, fill, &[]);
-		self.network_interface.move_node_to_chain_start(&fill_id, layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&fill_id, layer, &[], self.import_next.is_some());
 	}
 
 	pub fn insert_color_value(&mut self, color: Color, layer: LayerNodeIdentifier, attachment_input: InputConnector) -> NodeId {
@@ -241,7 +256,7 @@ impl<'a> ModifyInputsContext<'a> {
 			.expect("Color node does not exist")
 			.node_template_input_override([Some(NodeInput::value(TaggedValue::None, false)), Some(NodeInput::value(TaggedValue::Color(color), false))]);
 
-		let color_value_id = NodeId::new();
+		let color_value_id = self.fresh_node_id();
 		self.network_interface.insert_node(color_value_id, color_value, &[]);
 		self.start_paint_chain(&color_value_id, layer, attachment_input);
 
@@ -266,7 +281,7 @@ impl<'a> ModifyInputsContext<'a> {
 		let layer_content_input = InputConnector::layer_secondary_input(layer.to_node());
 
 		if attachment_input == layer_content_input {
-			self.network_interface.move_node_to_chain_start(node_id, layer, &[], self.import);
+			self.network_interface.move_node_to_chain_start(node_id, layer, &[], self.import_next.is_some());
 			return;
 		}
 
@@ -286,13 +301,13 @@ impl<'a> ModifyInputsContext<'a> {
 			.expect("Image node does not exist")
 			.node_template_input_override([None, Some(NodeInput::value(TaggedValue::Resource(resource_id), false))]);
 
-		let image_node_id = NodeId::new();
+		let image_node_id = self.fresh_node_id();
 		self.network_interface.insert_node(image_node_id, image_node, &[]);
-		self.network_interface.move_node_to_chain_start(&image_node_id, layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&image_node_id, layer, &[], self.import_next.is_some());
 
-		let transform_id = NodeId::new();
+		let transform_id = self.fresh_node_id();
 		self.network_interface.insert_node(transform_id, transform, &[]);
-		self.network_interface.move_node_to_chain_start(&transform_id, layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&transform_id, layer, &[], self.import_next.is_some());
 	}
 
 	fn get_output_layer(&self) -> Option<LayerNodeIdentifier> {
@@ -335,7 +350,7 @@ impl<'a> ModifyInputsContext<'a> {
 
 		// Splice a new node onto the wire feeding `target_input`, positioning it sensibly within the chain.
 		let node_definition = resolve_proto_node_type(reference)?;
-		let node_id = NodeId::new();
+		let node_id = self.fresh_node_id();
 		self.network_interface.insert_node(node_id, node_definition.default_node_template(), &[]);
 		self.network_interface.insert_node_before_input(&node_id, target_input, &[]);
 
@@ -419,14 +434,14 @@ impl<'a> ModifyInputsContext<'a> {
 					log::error!("Combine Paths does not exist in ModifyInputsContext::existing_node_id");
 					return None;
 				};
-				let node_id = NodeId::new();
+				let node_id = self.fresh_node_id();
 				self.network_interface.insert_node(node_id, combine_paths_definition.default_node_template(), &[]);
-				self.network_interface.move_node_to_chain_start(&node_id, output_layer, &[], self.import);
+				self.network_interface.move_node_to_chain_start(&node_id, output_layer, &[], self.import_next.is_some());
 			}
 		}
-		let node_id = NodeId::new();
+		let node_id = self.fresh_node_id();
 		self.network_interface.insert_node(node_id, node_definition.default_node_template(), &[]);
-		self.network_interface.move_node_to_chain_start(&node_id, output_layer, &[], self.import);
+		self.network_interface.move_node_to_chain_start(&node_id, output_layer, &[], self.import_next.is_some());
 		Some(node_id)
 	}
 
@@ -668,7 +683,7 @@ impl<'a> ModifyInputsContext<'a> {
 				let Some(node_definition) = resolve_proto_node_type(graphene_std::math_nodes::gradient::IDENTIFIER) else {
 					return;
 				};
-				let node_id = NodeId::new();
+				let node_id = self.fresh_node_id();
 				self.network_interface.insert_node(node_id, node_definition.default_node_template(), &[]);
 
 				if let Some(paint_chain) = paint_chain {
@@ -1109,7 +1124,7 @@ impl<'a> ModifyInputsContext<'a> {
 		};
 
 		let transform_definition = resolve_proto_node_type(graphene_std::transform_nodes::transform::IDENTIFIER)?;
-		let node_id = NodeId::new();
+		let node_id = self.fresh_node_id();
 		self.network_interface.insert_node(node_id, transform_definition.default_node_template(), &[]);
 		self.network_interface.insert_node_before_input(&node_id, &InputConnector::primary_input(paint_node), &[]);
 
@@ -1157,7 +1172,7 @@ impl<'a> ModifyInputsContext<'a> {
 	pub fn set_input_with_refresh(&mut self, input_connector: InputConnector, input: NodeInput, skip_rerender: bool) {
 		// SVG paint and stroke values belong to newly wired nodes. No inspector
 		// or renderer can observe an individual value until the tree is complete.
-		if self.import && matches!(input, NodeInput::Value { .. }) {
+		if self.import_next.is_some() && matches!(input, NodeInput::Value { .. }) {
 			self.network_interface.set_input_for_import(&input_connector, input, &[]);
 			return;
 		}
@@ -1242,4 +1257,17 @@ pub fn set_stroke_paint_order(network_interface: &mut NodeNetworkInterface, netw
 	}
 
 	true
+}
+
+#[test]
+fn fresh_node_ids_wrap_and_skip_occupied_nodes_on_import() {
+	let mut network = NodeNetworkInterface::default();
+	network.insert_node(NodeId(1), Default::default(), &[]);
+	let mut responses = VecDeque::new();
+	let mut input = ModifyInputsContext::new(&mut network, &mut responses);
+	input.import_next = Some(NodeId(u64::MAX - 1));
+	assert_eq!(input.fresh_node_id(), NodeId(u64::MAX - 1));
+	assert_eq!(input.fresh_node_id(), NodeId(2));
+	assert_eq!(input.fresh_node_id(), NodeId(3));
+	assert!(input.network_interface.document_network().nodes.contains_key(&NodeId(1)));
 }
