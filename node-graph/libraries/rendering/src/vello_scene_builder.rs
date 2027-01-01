@@ -983,6 +983,9 @@ impl<'a> VelloSceneBuilder<'a> {
 			SceneImage::Rendered(texture) => Some(ImageKey::Rendered(texture.clone())),
 			SceneImage::GeneratorTile { tile, .. } => Some(ImageKey::GeneratorTile(*tile)),
 		};
+		// A resident GPU texture is sampled at its original size by the executor.
+		// Only uploaded images can be reduced to the scene's texture limit.
+		let resident = matches!(&image, SceneImage::Texture(_));
 		let images = &mut self.images;
 		let mut add_image = move |image| {
 			images.push(image);
@@ -993,7 +996,11 @@ impl<'a> VelloSceneBuilder<'a> {
 			None => add_image(image),
 		};
 
-		let (texture_width, texture_height) = image_texture_size(width, height, self.max_texture_size);
+		let (texture_width, texture_height) = if resident {
+			(width, height)
+		} else {
+			image_texture_size(width, height, self.max_texture_size)
+		};
 		let texture_to_image = Affine::scale_non_uniform(width as f64 / texture_width as f64, height as f64 / texture_height as f64);
 		let source = ImageSource::external_texture(id, TextureRegion::Full, true);
 

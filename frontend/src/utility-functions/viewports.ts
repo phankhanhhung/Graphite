@@ -41,6 +41,10 @@ export function observeViewport(viewport: HTMLElement, observer: ResizeObserver)
 	};
 }
 
+export function viewportLength(css: number, pixels: number | undefined, scale: number): number {
+	return pixels !== undefined && pixels > 0 && Math.abs(pixels - css * scale) <= 1 ? pixels / scale : css;
+}
+
 export function setupViewportResizeObserver(editor: EditorWrapper): () => void {
 	const viewports = Array.from(window.document.querySelectorAll("[data-viewport-container]"));
 	if (viewports.length <= 0) return () => {};
@@ -50,37 +54,16 @@ export function setupViewportResizeObserver(editor: EditorWrapper): () => void {
 
 	const resizeObserver = new ResizeObserver((entries) => {
 		for (const entry of entries) {
-			const devicePixelRatio = window.devicePixelRatio || 1;
+			const scale = window.devicePixelRatio || 1;
+			const { width, height } = entry.contentRect;
+			if (!(width > 0 && height > 0 && scale > 0)) continue;
 
-			// Get exact device pixel dimensions from the browser
-			// Use devicePixelContentBoxSize for pixel-perfect rendering with fallback for Safari
-			let physicalWidth: number;
-			let physicalHeight: number;
-
-			if (entry.devicePixelContentBoxSize && entry.devicePixelContentBoxSize.length > 0) {
-				// Modern browsers (Chrome, Firefox): get exact device pixels from the browser
-				physicalWidth = entry.devicePixelContentBoxSize[0].inlineSize;
-				physicalHeight = entry.devicePixelContentBoxSize[0].blockSize;
-			} else {
-				// Fallback for Safari: calculate from contentBoxSize and devicePixelRatio
-				physicalWidth = entry.contentBoxSize[0].inlineSize * devicePixelRatio;
-				physicalHeight = entry.contentBoxSize[0].blockSize * devicePixelRatio;
-			}
-
-			// Compute the logical size which corresponds to the physical size
-			if (!(physicalWidth > 0 && physicalHeight > 0)) continue;
-			const logicalWidth = physicalWidth / devicePixelRatio;
-			const logicalHeight = physicalHeight / devicePixelRatio;
-
-			// Get viewport position
+			// Some browsers report CSS pixels in the device box under display scaling.
+			// Keep the browser's exact edge rounding only when it agrees within a pixel.
+			const pixels = entry.devicePixelContentBoxSize?.[0];
+			const logicalWidth = viewportLength(width, pixels?.inlineSize, scale);
+			const logicalHeight = viewportLength(height, pixels?.blockSize, scale);
 			const bounds = entry.target.getBoundingClientRect();
-
-			// TODO: Consider passing physical sizes as well to eliminate pixel inaccuracies since width and height could be rounded differently
-			const scale = physicalWidth / logicalWidth;
-
-			if (!scale || scale <= 0) {
-				continue;
-			}
 
 			// The rulers and any shelf columns past the first come and go beside the viewport, so it's measured from the area they all share
 			const area = entry.target.closest("[data-shelf-and-viewport]")?.getBoundingClientRect();

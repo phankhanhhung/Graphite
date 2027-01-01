@@ -368,6 +368,11 @@
 			mediaQueryList.addEventListener("change", updatePixelRatio);
 			removeUpdatePixelRatio = () => mediaQueryList.removeEventListener("change", updatePixelRatio);
 
+			// A new display can change the backing resolution without a CSS resize.
+			if (cleanupViewportResizeObserver) {
+				cleanupViewportResizeObserver();
+				cleanupViewportResizeObserver = setupViewportResizeObserver(editor);
+			}
 			updateViewportInfo();
 		};
 		updatePixelRatio();
