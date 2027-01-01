@@ -122,6 +122,7 @@ pub struct CameraPreview {
 	pub document: DocumentId,
 	pub(crate) transform: glam::DAffine2,
 	pub(crate) bounds: Option<[glam::DVec2; 2]>,
+	generation: u64,
 }
 
 #[cfg(feature = "northstar")]
@@ -173,7 +174,41 @@ impl Dispatcher {
 			return None;
 		}
 		doc.view_in_motion();
-		Some(CameraPreview { document: id, transform: after, bounds })
+		Some(CameraPreview {
+			document: id,
+			transform: after,
+			bounds,
+			generation: doc.metadata().generation,
+		})
+	}
+
+	/// Commit only a camera change. All other changes use the regular graph
+	/// path, as do tools that need a pointer event when their view changes.
+	#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+	pub fn settle_scroll(&mut self, camera: CameraPreview, runtime: &mut crate::node_graph_executor::NodeRuntime) -> bool {
+		use crate::messages::tool::tool_messages::tool_prelude::Key;
+		use crate::messages::tool::utility_types::ToolType;
+
+		if self.active_camera_document() != Some(camera.document) || self.needs_animation_frames() {
+			return false;
+		}
+		let handlers = &mut self.message_handlers;
+		let keys = &handlers.input_preprocessor_message_handler.keyboard;
+		let pressed = [Key::MouseLeft, Key::MouseRight, Key::MouseMiddle].into_iter().any(|key| keys.key(key));
+		if handlers.tool_message_handler.tool_state.tool_data.active_tool_type != ToolType::Select || pressed {
+			return false;
+		}
+		let Some(doc) = handlers.portfolio_message_handler.active_document_mut() else { return false };
+		let metadata = doc.metadata();
+		if metadata.generation != camera.generation || metadata.document_to_viewport != camera.transform || !metadata.placed_layers.is_empty() {
+			return false;
+		}
+		let previous = metadata.rendered_document_to_viewport;
+		if !runtime.settle_scroll(camera, previous) {
+			return false;
+		}
+		doc.network_interface.translate_rendered_view(camera.transform);
+		true
 	}
 }
 

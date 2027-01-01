@@ -79,6 +79,19 @@ pub struct CompositeBackgroundArgs<'a> {
 	zoom: f32,
 }
 
+impl<'a> CompositeBackgroundArgs<'a> {
+	/// Composite the same background over a viewport whose foreground has
+	/// already been rendered, including after an exact device-pixel pan.
+	pub fn new(foreground: &'a Texture, backgrounds: &'a [rendering::Background], document_to_screen: Affine2, zoom: f32) -> Self {
+		Self {
+			foreground: foreground.as_ref(),
+			backgrounds,
+			document_to_screen,
+			zoom,
+		}
+	}
+}
+
 impl WgpuPipeline for CompositeBackground {
 	type Args<'a> = CompositeBackgroundArgs<'a>;
 	type Out = Texture;

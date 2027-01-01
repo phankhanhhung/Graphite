@@ -3,6 +3,7 @@ import type { DocumentStore } from "/src/stores/document";
 import { fullscreenModeChanged } from "/src/stores/fullscreen";
 import type { PortfolioStore } from "/src/stores/portfolio";
 import {
+	cancelHover,
 	onBeforeUnload,
 	onKeyUp,
 	onKeyDown,
@@ -80,6 +81,7 @@ export function createInputManager(editor: EditorWrapper, dialog: DialogStore, p
 // Return the destructor
 export function destroyInputManager() {
 	if (!editorWrapper) return;
+	cancelHover();
 
 	// Remove event bindings after the lifetime of the application (or on hot-module replacement during development)
 	listeners.forEach(({ target, eventName, action, options }) => target.removeEventListener(eventName, action, options));

@@ -954,7 +954,7 @@ pub fn draw_layer_outline(overlay_context: &mut OverlayContext, document: &Docum
 	} else {
 		let metadata = document.metadata();
 		let layers = std::iter::once(layer).chain(layer.descendants(metadata)).collect();
-		overlay_context.outline_rendered_layers(layers, metadata.layer_with_free_points_outline(layer), metadata.transform_to_viewport(layer), color);
+		overlay_context.outline_rendered_layers(layers, metadata.outline_snapshot(layer), metadata.transform_to_viewport(layer), color);
 	}
 }
 

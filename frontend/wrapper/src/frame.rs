@@ -116,6 +116,26 @@ pub fn present(wrapper: &EditorWrapper) {
 	// Pointer-up explicitly finishes a drag. Don't interpret a short pause
 	// between steps as release. Keep a fallback in case capture was lost.
 	let idle_limit_ms = if camera.dragging { 1000 } else { 180 };
+	if !camera.dragging && camera.updated.elapsed().as_millis() >= idle_limit_ms {
+		let committed = EDITOR.with(|slot| {
+			let mut editor = slot.try_lock().ok()?;
+			let mut runtime = NODE_RUNTIME.try_lock()?;
+			Some(editor.as_mut()?.dispatcher.settle_scroll(camera.view, runtime.as_mut()?))
+		});
+		if committed == Some(true) {
+			CAMERA.take();
+			ACTIVE_FRAMES.set(24);
+			wrapper.dispatch(Message::Batched {
+				messages: Box::new([
+					EventMessage::CanvasTransformed.into(),
+					DocumentMessage::RenderRulers.into(),
+					DocumentMessage::RenderScrollbars.into(),
+					OverlaysMessage::Draw.into(),
+				]),
+			});
+			return;
+		}
+	}
 	if camera.updated.elapsed().as_millis() >= idle_limit_ms
 		|| Some(camera.view.document) != current_document()
 		|| !NODE_RUNTIME

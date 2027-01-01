@@ -104,15 +104,21 @@
 		let scheduled: number | undefined;
 		let pending = mouseStart;
 		const resumeViewport = beginGutterResize(editor);
-		// Keep the list's container queries, chain widths, and inspector
-		// widgets stable while the pointer is moving. Their outer boxes still
-		// follow the divider, with natural layout restored at release.
-		const contents = isHorizontal ? [prevSibling, nextSibling].flatMap((panel) => Array.from(panel.querySelectorAll<HTMLElement>("[data-gutter-content]"))) : [];
-		const widths = contents.map((el) => el.getBoundingClientRect().width);
-		contents.forEach((el, i) => {
-			el.style.setProperty("--gutter-content-width", `${widths[i]}px`);
-			el.classList.add("gutter-content");
-		});
+		// Defer width locks until after mousedown to avoid a forced layout.
+		// Prepare even when held still, so a later drag only moves the divider.
+		const participants = isHorizontal ? [prevSibling, nextSibling] : [];
+		let contents: HTMLElement[] | undefined;
+		const prepareResize = () => {
+			contents = participants.flatMap((panel) => Array.from(panel.querySelectorAll<HTMLElement>("[data-gutter-content]")));
+			const widths = contents.map((el) => el.getBoundingClientRect().width);
+			contents.forEach((el, i) => {
+				el.style.setProperty("--gutter-content-width", `${widths[i]}px`);
+				el.classList.add("gutter-content");
+			});
+			// Keep the moving panel chrome and clipped canvas on separate layers
+			// only for the two neighbours participating in this drag.
+			participants.forEach((panel) => panel.classList.add("gutter-resizing"));
+		};
 		const [nextGrow, prevGrow] = [nextSibling.style.flexGrow, prevSibling.style.flexGrow];
 		const cleanup = () => {
 			removeListeners();
@@ -122,10 +128,11 @@
 			activeResizeCleanup = undefined;
 			nextSibling.style.flexGrow = nextGrow;
 			prevSibling.style.flexGrow = prevGrow;
-			contents.forEach((el) => {
+			contents?.forEach((el) => {
 				el.classList.remove("gutter-content");
 				el.style.removeProperty("--gutter-content-width");
 			});
+			participants.forEach((panel) => panel.classList.remove("gutter-resizing"));
 			resumeViewport();
 		};
 
@@ -145,6 +152,8 @@
 
 		const applyResize = () => {
 			scheduled = undefined;
+			if (!contents) prepareResize();
+			if (!dragged) return;
 			const [next, prev] = sizes();
 			nextSibling.style.flexGrow = String(next);
 			prevSibling.style.flexGrow = String(prev);
@@ -218,6 +227,7 @@
 
 		addListeners();
 		activeResizeCleanup = cleanup;
+		if (isHorizontal) scheduled = requestAnimationFrame(applyResize);
 	}
 
 	function crossPanelDrop(sourcePanelId: string, targetPanelId: string, insertIndex: number) {
@@ -306,6 +316,10 @@
 {/if}
 
 <style lang="scss">
+	.workspace-grid-subdivision.gutter-resizing :global(:is(.tab-bar, .control-bar, .inspector, .viewport-container-inner-1)) {
+		will-change: transform;
+	}
+
 	.workspace-grid-subdivision :global(.gutter-content) {
 		min-width: var(--gutter-content-width);
 		max-width: var(--gutter-content-width);

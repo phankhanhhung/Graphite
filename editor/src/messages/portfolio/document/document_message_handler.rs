@@ -614,10 +614,12 @@ impl MessageHandler<DocumentMessage, DocumentMessageContext<'_>> for DocumentMes
 					return;
 				}
 
-				for layer in self.metadata().all_layers() {
-					if !self.network_interface.is_artboard(&layer.to_node(), &[]) {
-						continue;
-					}
+				let is_artboard = |layer: LayerNodeIdentifier| self.network_interface.is_artboard(&layer.to_node(), &[]);
+				#[cfg(feature = "northstar")]
+				let artboards = self.metadata().artboard_overlays(is_artboard).iter().copied();
+				#[cfg(not(feature = "northstar"))]
+				let artboards = self.metadata().all_layers().filter(|&layer| is_artboard(layer));
+				for layer in artboards {
 					// The as-rendered transform keeps the label on its artboard while the view changes before the next render reports back
 					let Some(bounds) = self.metadata().bounding_box_with_transform(layer, self.metadata().transform_to_document_as_rendered(layer)) else {
 						continue;
@@ -2649,16 +2651,18 @@ impl DocumentMessageHandler {
 
 	/// Find layers (including artboards) under the location in viewport space that was clicked, listed by their depth in the layer tree hierarchy.
 	pub fn click_list_with_artboards<'a>(&'a self, ipp: &InputPreprocessorMessageHandler, viewport: &ViewportMessageHandler) -> impl Iterator<Item = LayerNodeIdentifier> + use<'a> {
-		self.click_xray(ipp, viewport)
-			.skip_while(|&layer| layer == LayerNodeIdentifier::ROOT_PARENT)
-			.scan(true, |last_had_children, layer| {
-				if *last_had_children {
-					*last_had_children = layer.has_children(self.network_interface.document_metadata());
-					Some(layer)
-				} else {
-					None
-				}
-			})
+		// A scan asks for another hit before it can stop. Once a leaf
+		// was hit there is no reason to search all the layers behind it.
+		let mut hits = self.click_xray(ipp, viewport).skip_while(|&layer| layer == LayerNodeIdentifier::ROOT_PARENT);
+		let mut descend = true;
+		std::iter::from_fn(move || {
+			if !descend {
+				return None;
+			}
+			let layer = hits.next()?;
+			descend = layer.has_children(self.network_interface.document_metadata());
+			Some(layer)
+		})
 	}
 
 	pub fn click_list_no_parents<'a>(&'a self, ipp: &InputPreprocessorMessageHandler, viewport: &ViewportMessageHandler) -> impl Iterator<Item = LayerNodeIdentifier> + use<'a> {
@@ -5155,9 +5159,11 @@ impl<'a> ClickXRayIter<'a> {
 			// Single points are much cheaper than paths so have their own special case
 			XRayTarget::Point(point) => {
 				let intersects = metadata.any_click_target_hit(layer, &mut |target, transform| target.intersect_point(*point, transform));
+				// Avoid a second walk only when this miss proves that no
+				// descendant can be hit in the same coordinate space.
 				XRayResult {
 					clicked: intersects,
-					use_children: !clip || intersects,
+					use_children: intersects || (!clip && !metadata.hit_test_covers_subtree(layer)),
 				}
 			}
 			XRayTarget::Quad(quad) => self.check_layer_area_target(clip, layer, quad_to_kurbo(*quad)),

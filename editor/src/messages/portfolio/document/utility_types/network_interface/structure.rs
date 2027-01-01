@@ -134,6 +134,19 @@ impl NodeNetworkInterface {
 		self.document_metadata.rendered_document_to_viewport = document_to_viewport;
 	}
 
+	/// The renderer committed an exact pixel translation without evaluating
+	/// the graph. Update hit testing in the same turn as the artwork.
+	#[cfg(feature = "northstar")]
+	pub(crate) fn translate_rendered_view(&mut self, target: DAffine2) {
+		let metadata = &mut self.document_metadata;
+		let delta = target.translation - metadata.rendered_document_to_viewport.translation;
+		for footprint in metadata.upstream_footprints.values_mut() {
+			footprint.transform.translation += delta;
+		}
+		metadata.rendered_document_to_viewport = target;
+		metadata.mark_view_changed();
+	}
+
 	/// Notes that a layer was put where its Transform node now has it, which its transforms are read from until [`Self::forget_placed_layer`].
 	pub fn place_layer(&mut self, layer: LayerNodeIdentifier, parent_to_document: DAffine2, correction: PlacementCorrection) {
 		let to_document = parent_to_document;
@@ -265,6 +278,30 @@ impl NodeNetworkInterface {
 			.filter(|(node_id, _)| self.document_network().nodes.contains_key(node_id) && self.is_layer(node_id, &[]))
 			.map(|(node_id, entry)| (LayerNodeIdentifier::new(node_id, self), entry))
 			.collect()
+	}
+}
+
+#[cfg(all(test, feature = "northstar"))]
+#[test]
+fn scroll_commit_keeps_hit_testing_and_document_coordinates_aligned() {
+	let mut network = NodeNetworkInterface::default();
+	let layer = LayerNodeIdentifier::new_unchecked(NodeId(17));
+	let initial = DAffine2::from_scale_angle_translation(DVec2::splat(1.25), 0.3, DVec2::new(50., -10.));
+	let local = DAffine2::from_translation(DVec2::new(3., 4.));
+	let footprint = Footprint {
+		transform: initial * local,
+		..Default::default()
+	};
+	network.update_transforms([(layer.to_node(), footprint)].into(), HashMap::new(), initial);
+	let old = network.document_metadata().generation;
+	for offset in [DVec2::new(0., 42.), DVec2::new(-100., 21.), DVec2::ZERO] {
+		let target = DAffine2::from_translation(offset) * initial;
+		network.set_document_to_viewport_transform(target);
+		network.translate_rendered_view(target);
+		let metadata = network.document_metadata();
+		assert_ne!(metadata.generation, old);
+		assert!(metadata.transform_to_document(layer).abs_diff_eq(local, 1e-9));
+		assert!(metadata.transform_to_viewport(layer).abs_diff_eq(target * local, 1e-9));
 	}
 }
 

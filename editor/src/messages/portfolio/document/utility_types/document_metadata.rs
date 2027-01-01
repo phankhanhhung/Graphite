@@ -41,6 +41,10 @@ pub struct DocumentMetadata {
 	pub group_layers: HashSet<LayerNodeIdentifier>,
 	/// Each group's targets composed with its descendants' into its space.
 	composed_targets: HashMap<LayerNodeIdentifier, ComposedTargets>,
+	#[cfg(feature = "northstar")]
+	artboard_overlays: OnceLock<Vec<LayerNodeIdentifier>>,
+	#[cfg(feature = "northstar")]
+	group_hits: OnceLock<GroupHits>,
 	/// The whole document's bounds, one slot per way of combining them (see [`Self::document_bounds`]), each computed on first query after a change.
 	document_bounds: [OnceLock<Option<[DVec2; 2]>>; 4],
 	/// Per-layer text frame from item 0's `editor:text_frame` attribute (`DAffine2` mapping the (0, 0)-(1, 1) unit square onto the frame).
@@ -85,11 +89,50 @@ pub enum PlacementCorrection {
 	Unwanted,
 }
 
+/// Store each target once, even for deeply nested selections. A group
+/// references the exact same run of targets as the recursive hit test.
+#[cfg(feature = "northstar")]
+#[derive(Debug, Clone, Default)]
+struct GroupHits {
+	targets: Vec<(Arc<ClickTarget>, DAffine2)>,
+	ranges: HashMap<LayerNodeIdentifier, std::ops::Range<usize>>,
+}
+
+#[cfg(feature = "northstar")]
+impl GroupHits {
+	fn collect(&mut self, metadata: &DocumentMetadata, layer: LayerNodeIdentifier) {
+		let first = self.targets.len();
+		if let Some(own) = metadata.click_targets.get(&layer) {
+			let transform = metadata.transform_to_document(layer);
+			self.targets.extend(own.iter().map(|target| (Arc::clone(target), transform)));
+		}
+		if metadata.group_layers.contains(&layer) {
+			for child in layer.children(metadata) {
+				self.collect(metadata, child);
+			}
+			self.ranges.insert(layer, first..self.targets.len());
+		}
+	}
+
+	fn new(metadata: &DocumentMetadata) -> Self {
+		let mut index = Self::default();
+		for &group in &metadata.group_layers {
+			if !group.parent(metadata).is_some_and(|parent| metadata.group_layers.contains(&parent)) {
+				index.collect(metadata, group);
+			}
+		}
+		index
+	}
+}
+
 /// A group's click targets and outlines composed with its descendants', each built on first query after a change.
 #[derive(Debug, Clone, Default)]
 struct ComposedTargets {
+	covers_subtree: OnceLock<bool>,
 	click_targets: OnceLock<Vec<Arc<ClickTarget>>>,
-	outlines: OnceLock<Vec<Arc<ClickTarget>>>,
+	outlines: OnceLock<Arc<[Arc<ClickTarget>]>>,
+	#[cfg(feature = "northstar")]
+	bounds: [OnceLock<(DAffine2, Option<[DVec2; 2]>)>; 4],
 }
 
 // =================================
@@ -259,10 +302,16 @@ impl DocumentMetadata {
 
 	/// Notes that the layer structure, or something a render reported, has changed.
 	pub fn mark_changed(&mut self) {
+		self.mark_view_changed();
+		self.reset_composed_targets();
+	}
+
+	/// A pure pan changes viewport coordinates but preserves group-local
+	/// composite targets and the document-space bounds.
+	pub(super) fn mark_view_changed(&mut self) {
 		// Drawing from one counter for every document keeps a number from ever standing for two states, including across the swaps that undo and redo make
 		static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 		self.generation = NEXT_GENERATION.fetch_add(1, Ordering::Relaxed);
-		self.reset_composed_targets();
 	}
 
 	pub fn transform_to_viewport_with_first_transform_node_if_group(&self, layer: LayerNodeIdentifier, network_interface: &NodeNetworkInterface) -> DAffine2 {
@@ -316,9 +365,16 @@ impl DocumentMetadata {
 	fn visual_targets(&self, layer: LayerNodeIdentifier) -> Option<&[Arc<ClickTarget>]> {
 		let own = self.own_visual_targets(layer);
 		match self.composed_targets.get(&layer) {
-			Some(composed) => Some(composed.outlines.get_or_init(|| self.compose_group_targets(layer, own, |child| self.visual_targets(child)))),
+			Some(composed) => Some(composed.outlines.get_or_init(|| self.compose_group_targets(layer, own, |child| self.visual_targets(child)).into())),
 			None => own,
 		}
+	}
+
+	/// Keep the fallback geometry alive for an overlay command without
+	/// cloning every curve on an otherwise unchanged selection.
+	pub(crate) fn outline_snapshot(&self, layer: LayerNodeIdentifier) -> Arc<[Arc<ClickTarget>]> {
+		let targets = self.visual_targets(layer).unwrap_or_default();
+		self.composed_targets.get(&layer).and_then(|group| group.outlines.get()).cloned().unwrap_or_else(|| targets.into())
 	}
 
 	/// A group's own targets followed by each child layer's (from `child_targets`), placed into the group's space.
@@ -355,6 +411,11 @@ impl DocumentMetadata {
 
 	/// Forgets every group's composed targets and the document's bounds, after the layers' targets, transforms, or structure change.
 	pub fn reset_composed_targets(&mut self) {
+		#[cfg(feature = "northstar")]
+		{
+			self.artboard_overlays.take();
+			self.group_hits.take();
+		}
 		self.composed_targets = self.group_layers.iter().map(|&group| (group, ComposedTargets::default())).collect();
 		self.document_bounds = Default::default();
 	}
@@ -365,15 +426,40 @@ impl DocumentMetadata {
 		*self.document_bounds[slot].get_or_init(compute)
 	}
 
+	/// Only the layer IDs are stable across pans. Read names and positions
+	/// from the document on each draw.
+	#[cfg(feature = "northstar")]
+	pub(crate) fn artboard_overlays(&self, is_artboard: impl Fn(LayerNodeIdentifier) -> bool) -> &[LayerNodeIdentifier] {
+		self.artboard_overlays.get_or_init(|| self.all_layers().filter(|&layer| is_artboard(layer)).collect())
+	}
+
 	/// Whether `hit` accepts a click target of the layer or of any descendant, each passed with its own layer's transform to document space.
 	/// Unlike [`Self::click_targets`], this copies no targets into the group's space.
 	pub fn any_click_target_hit(&self, layer: LayerNodeIdentifier, hit: &mut impl FnMut(&ClickTarget, DAffine2) -> bool) -> bool {
+		#[cfg(feature = "northstar")]
+		if self.structure.len() >= 2048 && self.placed_layers.is_empty() && self.document_to_viewport == self.rendered_document_to_viewport && self.group_layers.contains(&layer) {
+			let index = self.group_hits.get_or_init(|| GroupHits::new(self));
+			if let Some(range) = index.ranges.get(&layer) {
+				return index.targets[range.clone()].iter().any(|(target, transform)| hit(target, *transform));
+			}
+		}
 		let own_hit = self.click_targets.get(&layer).is_some_and(|targets| {
 			let layer_to_document = self.transform_to_document(layer);
 			targets.iter().any(|target| hit(target, layer_to_document))
 		});
 
 		own_hit || (self.group_layers.contains(&layer) && layer.children(self).any(|child| self.any_click_target_hit(child, hit)))
+	}
+
+	/// A group point test includes each child's targets, but a child can
+	/// itself have untested descendants (for example a nested artboard).
+	pub(crate) fn hit_test_covers_subtree(&self, layer: LayerNodeIdentifier) -> bool {
+		if !layer.has_children(self) {
+			return true;
+		}
+		self.composed_targets
+			.get(&layer)
+			.is_some_and(|group| *group.covers_subtree.get_or_init(|| layer.children(self).all(|child| self.hit_test_covers_subtree(child))))
 	}
 
 	/// Whether to treat this layer as a text layer for tool UI. Checks the surfaced `editor:text_frame`
@@ -384,9 +470,26 @@ impl DocumentMetadata {
 
 	/// Get the bounding box of the click target of the specified layer in the specified transform space
 	pub fn bounding_box_with_transform(&self, layer: LayerNodeIdentifier, transform: DAffine2) -> Option<[DVec2; 2]> {
-		let mut bounds = None;
-		self.extend_bounds_with_transform(layer, transform, &mut bounds);
-		bounds
+		let compute = || {
+			let mut bounds = None;
+			self.extend_bounds_with_transform(layer, transform, &mut bounds);
+			bounds
+		};
+		// Group bounds are queried in document, viewport and cage space by
+		// the rulers and selection handles. Translation leaves their size
+		// unchanged. Geometry edits invalidate the whole group cache.
+		#[cfg(feature = "northstar")]
+		if self.structure.len() >= 2048
+			&& let Some(group) = self.composed_targets.get(&layer)
+		{
+			for entry in &group.bounds {
+				let (source, bounds) = entry.get_or_init(|| (transform, compute()));
+				if source.matrix2 == transform.matrix2 {
+					return bounds.map(|corners| corners.map(|p| p + (transform.translation - source.translation)));
+				}
+			}
+		}
+		compute()
 	}
 
 	/// Grows `bounds` to hold the layer's visual targets and, for a group, its descendants', each bounded in its own space.
@@ -906,6 +1009,57 @@ mod tests {
 		metadata.layer_effects_reach.insert(layer, 2.);
 
 		assert_eq!(metadata.bounding_box_document_with_stroke_and_effects(layer), Some([DVec2::splat(-42.), DVec2::splat(42.)]));
+	}
+
+	#[cfg(feature = "northstar")]
+	#[test]
+	fn large_group_bounds_follow_pans_and_invalidate_after_an_edit() {
+		let mut metadata = DocumentMetadata::default();
+		let group = LayerNodeIdentifier::new_unchecked(NodeId(1));
+		LayerNodeIdentifier::ROOT_PARENT.push_child(&mut metadata, group);
+		metadata.group_layers.insert(group);
+		for id in 2..2050 {
+			group.push_child(&mut metadata, LayerNodeIdentifier::new_unchecked(NodeId(id)));
+		}
+		let first = group.first_child(&metadata).unwrap();
+		let shape = |width: f64| {
+			let mut path = BezPath::new();
+			path.move_to((0., 0.));
+			path.line_to((width, 10.));
+			vec![Arc::new(ClickTarget::new_with_path(path, 0.))]
+		};
+		metadata.click_targets.insert(first, shape(10.));
+		metadata.mark_changed();
+		let right = |data: &DocumentMetadata| data.any_click_target_hit(group, &mut |target, _| target.bounding_box().unwrap()[1].x > 20.);
+		assert!(!right(&metadata));
+		assert_eq!(metadata.artboard_overlays(|layer| layer == group), &[group]);
+		let pan = DAffine2::from_translation(DVec2::new(3., -42.));
+		assert_eq!(metadata.bounding_box_with_transform(group, DAffine2::IDENTITY).unwrap()[1], DVec2::splat(10.));
+		assert_eq!(metadata.bounding_box_with_transform(group, pan).unwrap()[1], DVec2::new(13., -32.));
+		assert_eq!(metadata.bounding_box_with_transform(group, DAffine2::from_scale(DVec2::splat(2.))).unwrap()[1], DVec2::splat(20.));
+		metadata.click_targets.insert(first, shape(50.));
+		metadata.mark_changed();
+		assert!(right(&metadata));
+		assert_eq!(metadata.artboard_overlays(|layer| layer == first), &[first]);
+		assert_eq!(metadata.bounding_box_with_transform(group, pan).unwrap()[1], DVec2::new(53., -32.));
+	}
+
+	#[test]
+	fn group_hit_test_covers_subtree_only_when_no_nested_targets_are_omitted() {
+		let mut metadata = DocumentMetadata::default();
+		let [root, inner, shape] = [1, 2, 3].map(|id| LayerNodeIdentifier::new_unchecked(NodeId(id)));
+		LayerNodeIdentifier::ROOT_PARENT.push_child(&mut metadata, root);
+		root.push_child(&mut metadata, inner);
+		inner.push_child(&mut metadata, shape);
+		metadata.group_layers.insert(root);
+		metadata.mark_changed();
+		assert!(!metadata.hit_test_covers_subtree(root));
+		metadata.group_layers.insert(inner);
+		metadata.mark_changed();
+		assert!(metadata.hit_test_covers_subtree(root));
+		metadata.group_layers.remove(&inner);
+		metadata.mark_changed();
+		assert!(!metadata.hit_test_covers_subtree(root));
 	}
 
 	#[test]

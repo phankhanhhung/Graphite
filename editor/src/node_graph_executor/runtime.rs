@@ -65,6 +65,8 @@ pub struct NodeRuntime {
 	viewport_artwork: Option<ViewportArtwork>,
 	#[cfg(all(target_family = "wasm", feature = "wasm"))]
 	navigation: NavigationPreview,
+	#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+	scroll_background: wgpu_executor::WgpuPipelineCache,
 	artwork_sampler: ArtworkSampler,
 
 	/// The graph compiled for each export, unless it failed to compile.
@@ -116,6 +118,10 @@ struct NavigationPreview {
 	input: Option<graphene_std::runtime::Instant>,
 	start: Option<graphene_std::runtime::Instant>,
 	shown: Option<DAffine2>,
+	#[cfg(feature = "northstar")]
+	original: Option<ViewportArtwork>,
+	#[cfg(feature = "northstar")]
+	backgrounds: Vec<graphene_std::renderer::Background>,
 }
 
 /// Test the part of the document actually visible in the new view. A drawing
@@ -134,6 +140,31 @@ fn camera_covers_view(source: glam::DAffine2, target: glam::DAffine2, extent: gl
 		let point = to_source.transform_point2(p);
 		point.cmpge(-epsilon).all() && point.cmple(extent + epsilon).all()
 	})
+}
+
+#[cfg(all(feature = "northstar", any(test, all(target_family = "wasm", feature = "wasm"))))]
+fn scroll_pixels(source: DAffine2, target: DAffine2, resolution: DVec2, scale: f64, bounds: [DVec2; 2]) -> Option<DVec2> {
+	let offset = (target.translation - source.translation) * scale;
+	if source.matrix2 != target.matrix2 || !offset.is_finite() || scale <= 0. || !offset.abs_diff_eq(offset.round(), 1e-6) {
+		return None;
+	}
+	camera_covers_view(source, target, resolution / scale, bounds).then(|| offset.round())
+}
+
+#[cfg(all(test, feature = "northstar"))]
+#[test]
+fn scroll_commit_requires_an_exact_covered_physical_translation() {
+	let source = DAffine2::IDENTITY;
+	let bounds = [DVec2::new(0., 10.), DVec2::new(320., 160.)];
+	let pixels = |target, scale| scroll_pixels(source, target, DVec2::new(500., 300.), scale, bounds);
+	let pan = |x, y| DAffine2::from_translation(DVec2::new(x, y));
+	assert_eq!(pixels(pan(0., 42.), 1.), Some(DVec2::new(0., 42.)));
+	assert_eq!(pixels(pan(0., -0.5), 2.), None); // Source clipped at the bottom
+	assert_eq!(pixels(pan(0., 0.5), 2.), Some(DVec2::Y));
+	assert_eq!(pixels(pan(0., 0.5), 1.), None);
+	assert_eq!(pixels(DAffine2::from_scale(DVec2::splat(1.01)), 1.), None);
+	assert_eq!(pixels(DAffine2::from_angle(0.01), 1.), None);
+	assert_eq!(pixels(pan(0., f64::NAN), 1.), None);
 }
 
 #[cfg(all(test, feature = "northstar"))]
@@ -250,6 +281,8 @@ impl NodeRuntime {
 			viewport_artwork: None,
 			#[cfg(all(target_family = "wasm", feature = "wasm"))]
 			navigation: NavigationPreview::default(),
+			#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+			scroll_background: wgpu_executor::WgpuPipelineCache::default(),
 			artwork_sampler: ArtworkSampler::default(),
 
 			export_graphs: HashMap::new(),
@@ -484,6 +517,15 @@ impl NodeRuntime {
 				#[cfg(all(target_family = "wasm", feature = "wasm"))]
 				if request.graph_ui_config.is_none() && !request.render_config.for_export {
 					self.navigation.source = Some((request.render_config.viewport, request.render_config.scale));
+					#[cfg(feature = "northstar")]
+					{
+						self.navigation.backgrounds.clone_from(&metadata.backgrounds);
+						if metadata.upstream_footprints.len() >= 2048
+							&& let Some(executor) = self.editor_api.application_io.as_ref().and_then(|io| io.gpu_executor())
+						{
+							executor.pipeline_init::<graphene_std::render_background::CompositeBackground>(&self.scroll_background);
+						}
+					}
 				}
 				self.viewport_artwork = content;
 				self.artwork_sampler.artwork_changed(self.viewport_artwork.clone());
@@ -557,6 +599,8 @@ impl NodeRuntime {
 			return false;
 		}
 		let Some(artwork) = &self.viewport_artwork else { return false };
+		#[cfg(feature = "northstar")]
+		let artwork = self.navigation.original.as_ref().unwrap_or(artwork);
 		let Some(executor) = self.editor_api.application_io.as_ref().and_then(|io| io.gpu_executor()) else {
 			return false;
 		};
@@ -567,6 +611,16 @@ impl NodeRuntime {
 		scene.draw_texture(artwork.displayed.clone(), ImageSampler::new(), transform);
 		if let Some(overlays) = &self.overlays_texture {
 			let fit = kurbo::Affine::scale_non_uniform(width as f64 / overlays.width() as f64, height as f64 / overlays.height() as f64);
+			#[cfg(feature = "northstar")]
+			let transform = {
+				// Overlays reflect the most recently committed view, which can
+				// differ from the original uncropped artwork texture.
+				let offset = self
+					.pending
+					.as_ref()
+					.map_or(DVec2::ZERO, |p| source.transform.translation - p.render_config.viewport.transform.translation);
+				transform * kurbo::Affine::translate((offset.x * scale, offset.y * scale))
+			};
 			scene.draw_texture(overlays.clone(), ImageSampler::new(), transform * fit);
 		}
 		let frame = executor.render_vello_scene_on_canvas(&mut self.overlays_canvas, scene);
@@ -575,6 +629,75 @@ impl NodeRuntime {
 			self.navigation.start.get_or_insert_with(graphene_std::runtime::Instant::now);
 		}
 		self.navigation.shown = Some(target.transform);
+		true
+	}
+
+	/// An integer scroll of a fully covered view changes neither vector
+	/// geometry nor sampling. Always take pixels from the original frame,
+	/// never from a clipped or repeatedly resampled preview.
+	#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+	pub(crate) fn settle_scroll(&mut self, camera: crate::dispatcher::CameraPreview, previous: DAffine2) -> bool {
+		use graphene_std::render_background::{CompositeBackground, CompositeBackgroundArgs};
+		let (Some((source, scale)), Some(bounds), Some(request), Some(current)) = (self.navigation.source, camera.bounds, self.pending.as_mut(), self.viewport_artwork.as_ref()) else {
+			return false;
+		};
+		let target = camera.transform;
+		if self.navigation.shown != Some(target)
+			|| request.render_config.viewport.transform != previous
+			|| request.render_config.viewport.resolution != source.resolution
+			|| request.render_config.scale != scale
+			|| request.graph_ui_config.is_some()
+			|| request.render_config.for_export
+			|| self.dirty.load(Ordering::Acquire)
+			|| self.graph_ui_stale
+			|| self.overlays_stale
+			|| self.export_requested
+			|| self.artwork_sampler.is_busy()
+			|| self.graph_ui_texture.is_some()
+		{
+			return false;
+		}
+		let Some(offset) = scroll_pixels(source.transform, target, source.resolution.as_dvec2(), scale, bounds) else {
+			return false;
+		};
+		let Some(executor) = self.editor_api.application_io.as_ref().and_then(|io| io.gpu_executor()) else {
+			return false;
+		};
+		let original = self.navigation.original.as_ref().unwrap_or(current);
+		let Some(content) = original.without_background.as_ref() else { return false };
+		let (width, height) = (content.width(), content.height());
+		if width != source.resolution.x || height != source.resolution.y {
+			return false;
+		}
+		let artwork = if offset == DVec2::ZERO {
+			original.clone()
+		} else {
+			let limit = executor.context().device.limits().max_texture_dimension_2d;
+			let mut scene = VelloSceneBuilder::new(width as u16, height as u16, kurbo::Affine::IDENTITY, limit);
+			scene.draw_texture(content.clone(), ImageSampler::new(), kurbo::Affine::translate((offset.x, offset.y)));
+			let foreground = executor.render_vello_scene_on_canvas(&mut self.overlays_canvas, scene);
+			// The checkerboard also covers pixels outside the old viewport.
+			executor.pipeline_init::<CompositeBackground>(&self.scroll_background);
+			let args = CompositeBackgroundArgs::new(
+				&foreground,
+				&self.navigation.backgrounds,
+				(DAffine2::from_scale(DVec2::splat(scale)) * target).as_affine2(),
+				target.matrix2.x_axis.length() as f32,
+			);
+			let Ok(displayed) = self.scroll_background.run::<CompositeBackground>(&args) else {
+				return false;
+			};
+			ViewportArtwork {
+				displayed,
+				without_background: Some(foreground),
+			}
+		};
+		self.navigation.original.get_or_insert_with(|| current.clone());
+		self.navigation.input = None;
+		request.render_config.viewport.transform = target;
+		self.rendered_layers.translate_view(target.translation - previous.translation);
+		self.viewport_artwork = Some(artwork);
+		self.artwork_sampler.artwork_changed(self.viewport_artwork.clone());
 		true
 	}
 
@@ -591,7 +714,7 @@ impl NodeRuntime {
 		let Some(overlays) = &self.overlays else { return };
 		let executor = self.editor_api.application_io.as_ref().and_then(|application_io| application_io.gpu_executor());
 		if let Some(executor) = executor {
-			self.overlays_texture = Some(executor.render_vello_scene_on_canvas(&mut self.overlays_canvas, overlays.render(&self.rendered_layers)));
+			self.overlays_texture = Some(executor.render_vello_scene_on_canvas(&mut self.overlays_canvas, overlays.render(&self.rendered_layers, executor)));
 		}
 	}
 

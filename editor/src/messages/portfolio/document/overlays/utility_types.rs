@@ -239,6 +239,10 @@ impl core::hash::Hash for OverlayContext {
 /// Layer geometry and transforms from one render, used to place overlays over its artwork.
 #[derive(Debug, Default)]
 pub struct RenderedLayers {
+	#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+	translation: DVec2,
+	#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+	outline: Mutex<Option<OutlineTexture>>,
 	/// The footprint transform of each rendered layer, from document space to the viewport.
 	footprints: HashMap<NodeId, DAffine2>,
 	local_transforms: HashMap<NodeId, DAffine2>,
@@ -250,6 +254,17 @@ pub struct RenderedLayers {
 	layer_vectors: HashMap<NodeId, Arc<Item<Vector>>>,
 	/// The box of each text layer, as a transform of the unit square into the layer's space.
 	text_frames: HashMap<NodeId, DAffine2>,
+}
+
+/// One large outline, owned by one fully evaluated frame. Discarded on
+/// every graph render. The cage, pointer hover, handles and guides are
+/// still computed for the new view.
+#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+#[derive(Debug)]
+struct OutlineTexture {
+	layers: Vec<LayerNodeIdentifier>,
+	transform: DAffine2,
+	texture: graphene_std::application_io::Texture,
 }
 
 /// Identifies where a layer's editable vector and its transform come from, matching `compute_modified_vector` and `transform_to_viewport_if_feeds`.
@@ -285,12 +300,24 @@ impl RenderedLayers {
 			.collect();
 
 		Self {
+			#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+			translation: DVec2::ZERO,
+			#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+			outline: Mutex::default(),
 			footprints: metadata.upstream_footprints.iter().map(|(node, footprint)| (*node, footprint.transform)).collect(),
 			local_transforms: metadata.local_transforms.clone(),
 			targets,
 			path_vectors,
 			layer_vectors: metadata.vector_data.clone(),
 			text_frames: metadata.text_frames.clone(),
+		}
+	}
+
+	#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+	pub(crate) fn translate_view(&mut self, delta: DVec2) {
+		self.translation += delta;
+		for footprint in self.footprints.values_mut() {
+			footprint.translation += delta;
 		}
 	}
 
@@ -349,8 +376,12 @@ impl OverlayContext {
 	}
 
 	/// Draws the recorded overlays, resolving layers against `rendered`.
-	pub fn render(&self, rendered: &RenderedLayers) -> VelloSceneBuilder<'static> {
+	pub fn render(&self, rendered: &RenderedLayers, _executor: &wgpu_executor::WgpuExecutor) -> VelloSceneBuilder<'static> {
 		let mut overlays = OverlayContextInternal::new(self.viewport);
+		#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+		{
+			overlays.executor = Some(_executor.clone());
+		}
 		for command in self.commands().iter() {
 			command(&mut overlays, rendered);
 		}
@@ -581,17 +612,49 @@ impl OverlayContext {
 	/// Outlines each layer with its own targets from the render the overlays are shown over.
 	/// Falls back to `target_types` placed by `transform` if the render lacks any of the layers.
 	/// To outline a group, pass it together with its descendants.
-	pub fn outline_rendered_layers(&mut self, layers: Vec<LayerNodeIdentifier>, target_types: impl Iterator<Item = impl Borrow<ClickTargetType>>, transform: DAffine2, color: Option<&str>) {
-		let (target_types, color) = (target_types.map(|target_type| target_type.borrow().clone()).collect::<Vec<_>>(), owned(color));
+	pub fn outline_rendered_layers(&mut self, layers: Vec<LayerNodeIdentifier>, targets: Arc<[Arc<ClickTarget>]>, transform: DAffine2, color: Option<&str>) {
+		let color = owned(color);
 		self.record_resolved(move |overlays, rendered| {
-			let Some(rendered_layers) = layers.iter().map(|&layer| rendered.layer(layer)).collect::<Option<Vec<_>>>() else {
-				overlays.outline(target_types.iter(), transform, color.as_deref());
-				return;
+			let draw = |out: &mut OverlayContextInternal| {
+				let Some(rendered_layers) = layers.iter().map(|&layer| rendered.layer(layer)).collect::<Option<Vec<_>>>() else {
+					out.outline(targets.iter().map(|target| target.target_type()), transform, color.as_deref());
+					return;
+				};
+				for (layer_to_viewport, targets) in rendered_layers {
+					out.outline(targets.iter().map(|target| target.target_type()), layer_to_viewport, color.as_deref());
+				}
 			};
-
-			for (layer_to_viewport, targets) in rendered_layers {
-				overlays.outline(targets.iter().map(|target| target.target_type()), layer_to_viewport, color.as_deref());
+			#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+			if layers.len() >= 2048
+				&& color.is_none()
+				&& let Some(executor) = &overlays.executor
+			{
+				let mut slot = rendered.outline.lock().expect("outline texture");
+				// The first overlay command after a full render may still be
+				// from the previous camera. Refresh its cache once the editor
+				// has consumed the new transforms.
+				if rendered.translation == DVec2::ZERO && slot.as_ref().is_none_or(|old| old.layers != layers || !old.transform.abs_diff_eq(transform, 1e-6)) {
+					let mut outline = OverlayContextInternal::new(overlays.viewport);
+					draw(&mut outline);
+					let texture = executor.render_vello_scene_on_canvas(&mut wgpu_executor::VelloCanvas::default(), outline.scene);
+					*slot = Some(OutlineTexture {
+						layers: layers.clone(),
+						transform,
+						texture,
+					});
+				}
+				if let Some(cached) = slot.as_ref()
+					&& cached.layers == layers
+					&& (DAffine2::from_translation(rendered.translation) * cached.transform).abs_diff_eq(transform, 1e-6)
+					&& cached.texture.width() == u32::from(overlays.scene.width())
+					&& cached.texture.height() == u32::from(overlays.scene.height())
+				{
+					let shift = rendered.translation * overlays.viewport.scale();
+					overlays.scene.draw_texture(cached.texture.clone(), peniko::ImageSampler::new(), Affine::translate((shift.x, shift.y)));
+					return;
+				}
 			}
+			draw(overlays);
 		});
 	}
 
@@ -647,6 +710,8 @@ pub enum DrawHandles {
 }
 
 struct OverlayContextInternal {
+	#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+	executor: Option<wgpu_executor::WgpuExecutor>,
 	scene: VelloSceneBuilder<'static>,
 	viewport: ViewportMessageHandler,
 }
@@ -730,6 +795,8 @@ fn pieces_in_view(path: &BezPath, visible: kurbo::Rect) -> Vec<(f64, BezPath)> {
 impl OverlayContextInternal {
 	fn new(viewport: ViewportMessageHandler) -> Self {
 		Self {
+			#[cfg(all(target_family = "wasm", feature = "wasm", feature = "northstar"))]
+			executor: None,
 			scene: overlay_scene(&viewport),
 			viewport,
 		}

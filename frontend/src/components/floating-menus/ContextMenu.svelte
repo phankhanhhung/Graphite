@@ -85,7 +85,8 @@
 		const target = e.target instanceof Node ? e.target : undefined;
 
 		// Each press begins anew, letting go of what an earlier one left for a button
-		contextMenuAnchor.update((state) => ({ ...state, requested: undefined, closedByPress: undefined }));
+		const previous = get(contextMenuAnchor);
+		if (previous.requested || previous.closedByPress) contextMenuAnchor.set({ ...previous, requested: undefined, closedByPress: undefined });
 
 		if (!open || (target && self?.contains(target))) return;
 

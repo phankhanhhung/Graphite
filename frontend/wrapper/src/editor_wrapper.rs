@@ -252,6 +252,37 @@ impl EditorWrapper {
 		crate::frame::hint(self, active);
 	}
 
+	// Set the camera hint and deliver the original sample in one JS to WASM
+	// call. Use the same input path as the other tools, including pen history.
+	#[cfg(all(feature = "northstar", target_family = "wasm"))]
+	#[wasm_bindgen(js_name = northstarPan)]
+	#[allow(clippy::too_many_arguments)]
+	pub fn northstar_pan(
+		&self,
+		x: f64,
+		y: f64,
+		modifiers: u8,
+		time: Option<f64>,
+		pressure: Option<f64>,
+		tilt_x: Option<f64>,
+		tilt_y: Option<f64>,
+		twist: Option<f64>,
+		tangential: Option<f64>,
+		eraser: bool,
+		earlier_samples: Vec<f64>,
+	) {
+		crate::frame::hint(self, true);
+		self.on_mouse_move(x, y, 4, modifiers, time, pressure, tilt_x, tilt_y, twist, tangential, eraser, earlier_samples);
+	}
+
+	#[cfg(all(feature = "northstar", target_family = "wasm"))]
+	#[wasm_bindgen(js_name = northstarWheel)]
+	#[allow(clippy::too_many_arguments)]
+	pub fn northstar_wheel(&self, x: f64, y: f64, dx: f64, dy: f64, dz: f64, modifiers: u8, time: f64) {
+		crate::frame::hint(self, true);
+		self.on_wheel_scroll(x, y, 0, dx, dy, dz, modifiers, time);
+	}
+
 	#[cfg(feature = "northstar")]
 	#[wasm_bindgen(js_name = northstarGutterResize)]
 	pub fn northstar_gutter_resize(&self, active: bool) {

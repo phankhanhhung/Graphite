@@ -75,6 +75,7 @@ export function isForInputMethod(e: KeyboardEvent): boolean {
 }
 
 export async function onKeyDown(e: KeyboardEvent, editor: EditorWrapper, dialogStore: DialogStore) {
+	flushHover();
 	navigationPreview(editor, false);
 	// Before any waiting, while the browser can still be kept from moving the focus through the page's elements
 	if (e.key === "Tab") {
@@ -103,6 +104,7 @@ export async function onKeyDown(e: KeyboardEvent, editor: EditorWrapper, dialogS
 }
 
 export async function onKeyUp(e: KeyboardEvent, editor: EditorWrapper, dialogStore: DialogStore) {
+	flushHover();
 	const key = await getLocalizedScanCode(e);
 
 	if (await shouldRedirectKeyboardEventToBackend(e, dialogStore)) {
@@ -122,6 +124,44 @@ function targetsGutter(e: PointerEvent) {
 	return e.target instanceof Element && e.target.closest("[data-gutter-horizontal], [data-gutter-vertical]");
 }
 
+// Main-thread browsers may already coalesce pointer events. Send the
+// first hover immediately, then retain subsequent samples until the frame
+// boundary. Never defer a press, a pen sample or an active tool drag.
+let hoverFrame: number | undefined;
+let hover: { editor: EditorWrapper; last: PointerEvent; modifiers: number; earlier: number[] } | undefined;
+
+export function cancelHover() {
+	if (hoverFrame !== undefined) cancelAnimationFrame(hoverFrame);
+	hoverFrame = undefined;
+	hover = undefined;
+}
+
+function flushHover() {
+	const pending = hover;
+	cancelHover();
+	if (!pending) return;
+	const { editor, last, modifiers, earlier } = pending;
+	editor.onMouseMove(last.clientX, last.clientY, 0, modifiers, ...pointerAttributes(last), new Float64Array(earlier));
+}
+
+function deferHover(e: PointerEvent, editor: EditorWrapper, modifiers: number, samples: PointerEvent[]) {
+	if (hover && (hover.editor !== editor || hover.modifiers !== modifiers || hover.last.pointerId !== e.pointerId)) flushHover();
+	if (hoverFrame === undefined) {
+		hoverFrame = requestAnimationFrame(flushHover);
+		return false;
+	}
+
+	const earlier = hover?.earlier ?? [];
+	if (hover) {
+		const { last } = hover;
+		// getCoalescedEvents() may include the previous event itself.
+		if (earlier.at(-1) !== last.timeStamp || earlier.at(-2) !== last.clientY || earlier.at(-3) !== last.clientX) earlier.push(...pointerSample(last));
+	}
+	for (const sample of samples) earlier.push(...pointerSample(sample));
+	hover = { editor, last: e, modifiers, earlier };
+	return true;
+}
+
 // Pointer events
 
 // While any pointer button is already down, additional button down events are not reported, but they are sent as `pointermove` events and these are handled in the backend
@@ -132,29 +172,43 @@ export function onPointerMove(e: PointerEvent, editor: EditorWrapper) {
 
 	// Hovering a workspace divider cannot hit canvas artwork. Leave held
 	// pointer samples (including pen strokes crossing a divider) untouched.
-	if (!e.buttons && !canvasTextField && targetsGutter(e)) return;
+	if (!e.buttons && !canvasTextField && targetsGutter(e)) return flushHover();
 
 	// Don't redirect pointer movement to the backend if there's no ongoing interaction and it's over a floating menu on top of the canvas
 	// TODO: A better approach is to pass along a boolean to the backend's input preprocessor so it can know if it's being occluded by the GUI.
 	// TODO: This would allow it to properly decide to act on removing hover focus from something that was hovered in the canvas before moving over the GUI.
 	// TODO: Further explanation: https://github.com/GraphiteEditor/Graphite/pull/623#discussion_r866436197
 	const inFloatingMenu = e.target instanceof Element && e.target.closest("[data-floating-menu-content]");
-	if (!viewportPointerInteractionOngoing && inFloatingMenu) return;
+	if (!viewportPointerInteractionOngoing && inFloatingMenu) return flushHover();
 
 	const modifiers = makeKeyboardModifiersBitfield(e);
 
 	// Where the pointer has been since the last event, usually up to and including this one. Browsers leave this out of insecure contexts.
 	const coalesced = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [];
 
-	if (detectShake(coalesced.length > 0 ? coalesced : [e])) editor.onMouseShake(e.clientX, e.clientY, e.buttons, modifiers, e.timeStamp);
+	const shake = detectShake(coalesced.length > 0 ? coalesced : [e]);
+	const hovering = !shake && !e.buttons && e.isPrimary && e.pointerType === "mouse" && !canvasTextField;
+	if (import.meta.env.MODE === "northstar" && hovering && e.target instanceof Element && e.target.closest("[data-viewport]")) {
+		if (deferHover(e, editor, modifiers, coalesced)) return;
+	} else {
+		flushHover();
+	}
+	if (shake) editor.onMouseShake(e.clientX, e.clientY, e.buttons, modifiers, e.timeStamp);
 
 	const earlierSamples = new Float64Array(coalesced.flatMap(pointerSample));
-	if (e.buttons === 4 && viewportPointerInteractionOngoing && !canvasTextField) navigationPreview(editor, true);
+	if (import.meta.env.MODE === "northstar" && e.buttons === 4 && viewportPointerInteractionOngoing && !canvasTextField) {
+		if (editor.northstarPan) {
+			editor.northstarPan(e.clientX, e.clientY, modifiers, ...pointerAttributes(e), earlierSamples);
+			return;
+		}
+		navigationPreview(editor, true);
+	}
 	editor.onMouseMove(e.clientX, e.clientY, e.buttons, modifiers, ...pointerAttributes(e), earlierSamples);
 }
 
 /// Heard before anything pressed gets to act on the press, or to keep it from being heard.
 export function onPointerDownCapture(e: PointerEvent, editor: EditorWrapper) {
+	flushHover();
 	// A gutter can take over directly from the wheel. Its release will
 	// commit both the pending camera and the new viewport dimensions.
 	const gutter = e.isPrimary && e.button === BUTTON_LEFT && targetsGutter(e);
@@ -221,6 +275,7 @@ export function abandonPressInCanvas(e: PointerEvent, editor: EditorWrapper) {
 
 /// Has a drag made while editing text end where it last was when the browser takes over the gesture, which it doesn't give the position of.
 export function onPointerCancel(e: PointerEvent, editor: EditorWrapper) {
+	flushHover();
 	navigationPreview(editor, false);
 	if (!canvasTextField || !viewportPointerInteractionOngoing || !e.isPrimary) return;
 
@@ -229,6 +284,7 @@ export function onPointerCancel(e: PointerEvent, editor: EditorWrapper) {
 }
 
 export function onPointerUp(e: PointerEvent, editor: EditorWrapper) {
+	flushHover();
 	navigationPreview(editor, false);
 	// Don't let the browser navigate back or forward when using the buttons on some mice
 	// TODO: This works in Chrome but not in Firefox
@@ -303,6 +359,7 @@ export function onPointerLockChange() {
 // Wheel events
 
 export function onWheelScroll(e: WheelEvent, editor: EditorWrapper) {
+	flushHover();
 	const isTargetingCanvas = e.target instanceof Element && e.target.closest("[data-viewport], [data-viewport-container], [data-node-graph]");
 
 	// Prevent zooming the entire page when using Ctrl + scroll wheel outside of the viewport
@@ -321,7 +378,13 @@ export function onWheelScroll(e: WheelEvent, editor: EditorWrapper) {
 	if (isTargetingCanvas) {
 		e.preventDefault();
 		const modifiers = makeKeyboardModifiersBitfield(e);
-		if (!e.buttons && !canvasTextField) navigationPreview(editor, true);
+		if (import.meta.env.MODE === "northstar" && !e.buttons && !canvasTextField) {
+			if (editor.northstarWheel) {
+				editor.northstarWheel(e.clientX, e.clientY, e.deltaX, e.deltaY, e.deltaZ, modifiers, e.timeStamp);
+				return;
+			}
+			navigationPreview(editor, true);
+		}
 		editor.onWheelScroll(e.clientX, e.clientY, e.buttons, e.deltaX, e.deltaY, e.deltaZ, modifiers, e.timeStamp);
 	}
 }

@@ -1,5 +1,13 @@
 /* Only loaded by the embedded NorthStar editor. Leave the canvas, artwork,
    node type colors and the geometry of the tool shelf to Graphite. */
+/* A divider pins only the two content boxes. Descendant layer rows
+   must not inherit a changing width during the first drag frame. */
+@property --gutter-content-width {
+	syntax: "<length>";
+	inherits: false;
+	initial-value: 0px;
+}
+
 .main-window {
 	--ns-panel: #2b2b2b;
 	--ns-control: #383838;
