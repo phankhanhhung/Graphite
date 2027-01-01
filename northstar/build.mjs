@@ -7,6 +7,13 @@ import woff2 from 'wawoff2'
 
 process.chdir(fileURLToPath(new URL('../', import.meta.url)))
 const run = (program, args, options) => execFileSync(program, args, { stdio: 'inherit', ...options })
+if (process.argv[2] === '--dual') {
+  const [, , , checkout, output, ...flags] = process.argv
+  if (!checkout || !output) throw Error('npm run build:dual -- NORTHSTAR_ROOT NEW_OUTPUT [--control | --pair-only DIST32 DIST64]')
+  // Only the isolated builds invoke --frontend-only. Do not replace dist-remote.
+  run(process.env.PYTHON || 'python', [resolve(checkout, 'scripts/wasm/graphics-build.py'), 'graphite', process.cwd(), output, ...flags])
+  process.exit(0)
+}
 const read = path => readFileSync(path, 'utf8')
 if (!existsSync('frontend/node_modules/vite') || !existsSync('node_modules/lucide-static')) {
   throw Error('Run npm ci and npm ci --prefix frontend --include=dev first')

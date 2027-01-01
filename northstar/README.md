@@ -27,6 +27,12 @@ NorthStar downloads at most three 2 MiB WebAssembly parts at a time into one buf
 
 If downloads still fail, Retry resumes in the same frame one part at a time. Completed parts stay in memory until the frame closes. Keep the tab open to resume. The editor initializes only after all parts arrive and Drive writes stay disabled until the design is visible.
 
+### Local Memory64 build
+
+Run `npm run build:dual -- NORTHSTAR_ROOT NEW_OUTPUT --control` to take a single source snapshot and build a WASM32 fallback and a compressed WASM64 engine. Use absolute paths, a NorthStar checkout containing `scripts/wasm/graphics-build.py`, and a new output directory outside both repositories. The build requires Python 3.12+, Rust nightly with rust-src, the locked Cargo sources cached locally, matching wasm-bindgen and the generated license list. Point `WASM_BINDGEN` at the CLI if needed.
+
+Use `NEW_OUTPUT/pair` for the Home test shell. The optional `--control` retains an uncompressed WASM64 package for comparisons. With both packages available, `--pair-only DIST32 DIST64` validates and combines them in a fresh destination. The normal release build stays unchanged.
+
 ### SVG and navigation regression test
 
 After changes to the Rust engine, rebuild the WebAssembly wrapper and frontend together. Pass `northstar/navigation-walk.mjs` as the walk module to the test shell's `runWalk` with Graphite as the starting app. Run it once with the simulated company Drive. Then pass `{ ...walk, drive: false }`, both built apps and Drive components to verify reopening through the private Drive file list. The test imports 1,000 sibling shapes, cancels and commits panel drags, checks pan and wheel rendering against a forced redraw, then verifies layer IDs and ordering after reopening.

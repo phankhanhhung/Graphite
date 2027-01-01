@@ -1,7 +1,7 @@
 {
   "name": "northstar-graphite",
   "private": true,
-  "version": "0.1.14",
+  "version": "0.1.15",
   "type": "module",
   "northstar": {
     "app": "northstar.graphite",
@@ -9,6 +9,7 @@
     "built": "app.js"
   },
   "scripts": {
+    "build:dual": "node northstar/build.mjs --dual",
     "build:remote": "node northstar/build.mjs",
     "build": "npm run build:remote",
     "dev": "node northstar/preview.mjs",
