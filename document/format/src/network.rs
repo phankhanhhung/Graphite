@@ -234,7 +234,7 @@ impl<L: Layout> SyncTarget for Gsd<L> {
 		for delta in &deltas {
 			self.remote_changes.touched.record(&delta.kind);
 		}
-		SyncTarget::merge_remote(&mut self.session, deltas, retires, head)?;
+		SyncTarget::merge_remote(&mut *self.session, deltas, retires, head)?;
 
 		// What a peer sent is shared, so undo must not rewind it silently.
 		if let Some(head) = self.session.head_rev() {
@@ -262,7 +262,7 @@ impl<L: Layout> SyncTarget for Gsd<L> {
 		for delta in &deltas {
 			self.remote_changes.touched.record(&delta.kind);
 		}
-		let absorbed = SyncTarget::merge_divergent(&mut self.session, deltas, retires)?;
+		let absorbed = SyncTarget::merge_divergent(&mut *self.session, deltas, retires)?;
 		if let Some(head) = self.session.head_rev() {
 			self.session.publish_up_to(head);
 		}
@@ -281,7 +281,7 @@ impl<L: Layout> SyncTarget for Gsd<L> {
 	}
 
 	fn retired_marks(&self) -> RetiredMarks {
-		SyncTarget::retired_marks(&self.session)
+		SyncTarget::retired_marks(&*self.session)
 	}
 
 	fn absorb_retired_marks(&mut self, remote: &RetiredMarks) -> Result<(), TargetError> {

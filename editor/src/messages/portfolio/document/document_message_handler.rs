@@ -1425,7 +1425,7 @@ impl MessageHandler<DocumentMessage, DocumentMessageContext<'_>> for DocumentMes
 
 				// The clone exports its own copy of the history, so the latest edits must be in it first
 				self.commit_storage_snapshot(&resource_storage.resources_mut());
-				let mut document = self.clone();
+				let document = self.clone();
 
 				self.save_underway = Some(SaveUnderway {
 					registry: self.storage().map(|gsd| gsd.registry().clone()),
@@ -1441,17 +1441,19 @@ impl MessageHandler<DocumentMessage, DocumentMessageContext<'_>> for DocumentMes
 				let export_load_handle = resource_storage.resources();
 
 				responses.add(async move {
-					document.resources.collect_garbage(document.used_resources().as_ref());
-					document.resources.embed_resources(resources_load_handle).await;
-
-					// Legacy .graphite blob with resources embedded inline, so it is self-contained and also
-					// serves as the .gsd recovery fallback.
-					let legacy_document = document.serialize_document().into_bytes();
+					// Drop the cloned render graph before rebuilding the flat registry. Only the
+					// archive snapshot and the self-contained legacy recovery blob are needed now.
+					let (legacy_document, history) = {
+						let mut snapshot = document;
+						snapshot.resources.collect_garbage(snapshot.used_resources().as_ref());
+						snapshot.resources.embed_resources(resources_load_handle).await;
+						(snapshot.serialize_document().into_bytes(), snapshot.history)
+					};
 
 					// Export the working copy with the legacy blob embedded, falling back to the bare
 					// blob when there is no working copy or the export fails.
 					let mut is_whole = true;
-					let content = match document.history.storage() {
+					let content = match history.storage() {
 						Some(storage) => storage
 							.export_to_bytes(
 								document_format::ExportFormat::Zip,

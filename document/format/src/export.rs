@@ -150,7 +150,7 @@ impl<L: Layout> Gsd<L> {
 		// `embed_all_resources`. Bytes already in the working copy are written by the copy-through pass
 		// below, so only the gap is loaded from the byte store here.
 		// Most exports can read the snapshot in place. Only promoting links mutates it.
-		let mut export_session = std::borrow::Cow::Borrowed(&self.session);
+		let mut export_session = std::borrow::Cow::Borrowed(self.session());
 		let mut hashes_from_store: Vec<ResourceHash> = Vec::new();
 		let mut links_to_promote: Vec<document_graph_storage::ResourceId> = Vec::new();
 		for (id, entry) in &export_session.registry().resources {

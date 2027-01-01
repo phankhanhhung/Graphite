@@ -100,13 +100,15 @@ impl<L: Layout> Gsd<L> {
 
 		let mut blobs = MigrationBlobs::new(&self.blobs.bytes);
 		let migrated = migrate_registry(&migrations, self.session.retired_registry(), &resolver, host, &mut blobs)?;
-		(self.session, self.metadata) = match self.session_with_rewritten_history(&migrations, &migrated, &resolver, host, &mut blobs) {
+		let (session, metadata) = match self.session_with_rewritten_history(&migrations, &migrated, &resolver, host, &mut blobs) {
 			Ok(rewritten) => rewritten,
 			Err(error) => {
 				log::warn!("Migrating this document's history failed, so undo can't reach before this point: {error}");
 				(session_with_truncated_history(&self.session, migrated)?, remap_metadata(&self.metadata, |_| None))
 			}
 		};
+		self.session = crate::SessionSnapshot(std::sync::Arc::new(session));
+		self.metadata = metadata;
 		self.keep_blobs_durably(blobs.into_added()).await?;
 
 		// Declarations the migrations introduced need their bytes next to the other resources

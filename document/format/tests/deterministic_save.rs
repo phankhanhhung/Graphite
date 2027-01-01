@@ -124,6 +124,31 @@ async fn reopen(archive: &[u8]) -> GsdV1 {
 }
 
 #[test]
+fn save_snapshot_shares_the_session_until_an_edit_and_keeps_the_original_bytes() {
+	futures::executor::block_on(async {
+		let store = HashMapResourceStorage::new();
+		let mut live = busy_document(&store);
+		let legacy = Some(b"recovery".as_slice());
+		for options in option_sets() {
+			let expected = live.export_to_bytes(ExportFormat::Zip, options, &store, legacy).await.unwrap();
+			let snapshot = live.clone();
+			assert!(std::ptr::eq(snapshot.session(), live.session()));
+			let before = snapshot.export_to_bytes(ExportFormat::Zip, options, &store, legacy).await.unwrap();
+			assert!(before == expected);
+			assert!(std::ptr::eq(snapshot.session(), live.session()));
+
+			let id = NetworkId(100_000 + live.session().clock_counter());
+			live.stage_ops([RegistryDelta::AddNetwork { id, network: Network::default() }]).unwrap();
+			assert!(!std::ptr::eq(snapshot.session(), live.session()));
+			assert_ne!(snapshot.registry(), live.registry());
+			let saved = snapshot.export_to_bytes(ExportFormat::Zip, options, &store, legacy).await.unwrap();
+			assert!(saved == expected);
+			assert!(live.export_to_bytes(ExportFormat::Zip, options, &store, legacy).await.unwrap() != expected);
+		}
+	});
+}
+
+#[test]
 fn saving_an_unchanged_document_twice_writes_the_same_archive() {
 	futures::executor::block_on(async {
 		let byte_store = HashMapResourceStorage::new();

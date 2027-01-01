@@ -79,6 +79,25 @@ pub const DEFAULT_REGISTRY_CODEC: Codec = Codec::Postcard;
 pub const DEFAULT_HISTORY_CODEC: Codec = Codec::PostcardFrames;
 pub const DEFAULT_HOT_LOG_CODEC: Codec = Codec::PostcardFrames;
 
+/// An export can outlive the message that starts it. Share the registry, undo history and hot log
+/// until either handle edits them. Other handle state (including the room connection) stays separate.
+#[derive(Clone)]
+pub(crate) struct SessionSnapshot(Arc<Session>);
+
+impl std::ops::Deref for SessionSnapshot {
+	type Target = Session;
+
+	fn deref(&self) -> &Session {
+		&self.0
+	}
+}
+
+impl std::ops::DerefMut for SessionSnapshot {
+	fn deref_mut(&mut self) -> &mut Session {
+		Arc::make_mut(&mut self.0)
+	}
+}
+
 /// Editor-facing handle. Owns the `Session` and the working-copy container; mutations are mirrored
 /// to disk continuously (every retirement appends to the history file and re-snapshots the registry).
 ///
@@ -88,9 +107,9 @@ pub const DEFAULT_HOT_LOG_CODEC: Codec = Codec::PostcardFrames;
 /// read.
 /// `Clone` shares the working-copy container (`AnyContainer` is a handle) so a cloned handle reads and writes
 /// the *same* on-disk/OPFS working copy — including any writes still queued on the OPFS backend. The
-/// `Session` is cloned as a snapshot copy. A clone is not connected to the room.
+/// `Session` is a copy-on-write snapshot. A clone is not connected to the room.
 pub struct Gsd<L: Layout = GsdV1Layout> {
-	pub(crate) session: Session,
+	pub(crate) session: SessionSnapshot,
 	pub(crate) working: AnyContainer,
 	pub(crate) layout: L,
 	/// In-memory copy of the manifest, kept authoritative since `Gsd` is its sole writer. Holds the
@@ -187,7 +206,7 @@ impl<L: Layout + Clone> Clone for Gsd<L> {
 
 impl<L: Layout> Gsd<L> {
 	/// A handle with no view settings, not shared, and no live state.
-	fn assemble(session: Session, working: AnyContainer, layout: L, manifest: Manifest, metadata: HistoryMetadata) -> Self {
+	fn assemble(session: SessionSnapshot, working: AnyContainer, layout: L, manifest: Manifest, metadata: HistoryMetadata) -> Self {
 		Self {
 			session,
 			working,
@@ -375,7 +394,7 @@ impl<L: Layout> Gsd<L> {
 			view_settings: session_state.view_settings,
 			network_view_settings: session_state.network_view_settings,
 			shared: session_state.shared,
-			..Self::assemble(session, working, layout, manifest, metadata)
+			..Self::assemble(SessionSnapshot(Arc::new(session)), working, layout, manifest, metadata)
 		};
 
 		#[cfg(feature = "migrations")]
@@ -423,7 +442,7 @@ impl<L: Layout> Gsd<L> {
 		let session = Session::with_identity(peer, user);
 		io::write_single(&working, layout.registry_basename(), codecs.registry, &Sorted(session.registry()))?;
 
-		Ok(Self::assemble(session, working, layout, manifest, HistoryMetadata::default()))
+		Ok(Self::assemble(SessionSnapshot(Arc::new(session)), working, layout, manifest, HistoryMetadata::default()))
 	}
 }
 
