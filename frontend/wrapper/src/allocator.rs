@@ -1,6 +1,6 @@
 //! Amortize memory.grow on the single-threaded browser build. A large SVG
 //! and its editable history can otherwise grow linear memory one 64 KiB page
-//! at a time. Use the same allocator as Rust's wasm32 runtime, growing on
+//! at a time. Use the same allocator as Rust's WebAssembly runtime, growing on
 //! demand in 4 MiB chunks without estimating file size or skipping snapshots.
 
 use dlmalloc::Dlmalloc;

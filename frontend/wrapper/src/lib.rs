@@ -4,7 +4,7 @@
 #[macro_use]
 extern crate log;
 
-#[cfg(all(feature = "northstar", target_arch = "wasm32", not(target_feature = "atomics")))]
+#[cfg(all(feature = "northstar", target_family = "wasm", not(target_feature = "atomics")))]
 mod allocator;
 mod data_transfer;
 pub mod editor_commands;

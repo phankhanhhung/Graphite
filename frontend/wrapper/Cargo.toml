@@ -38,7 +38,7 @@ serde_json = { workspace = true }
 spin = { workspace = true }
 tsify = { workspace = true }
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
+[target.'cfg(target_family = "wasm")'.dependencies]
 dlmalloc = { version = "0.2.14", optional = true }
 
 [lints.rust]
