@@ -136,8 +136,9 @@ header.ns-file{container:file / inline-size;display:block;flex:none;min-width:0;
  .ns-file .file-state{order:3;flex:1 0 100%;margin:0;padding-inline:3px;font-size:11.5px}
  .ns-file .file-drafts{max-width:118px;font-size:12px;padding-inline:5px}
 }
-@container file (max-width:340px){
+@container file (max-width:440px){
+ .ns-file button.file-title{flex-basis:calc(100% - 144px)}
  .ns-file .file-drafts{order:2;max-width:45%}
- .ns-file .file-state{flex:1 1 45%}
+ .ns-file .file-row:has(.file-drafts:not([hidden])) .file-state{flex:1 1 45%}
 }
 `
