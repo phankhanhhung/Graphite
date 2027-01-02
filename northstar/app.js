@@ -1,4 +1,5 @@
 import { fileBar } from './file-bar.js'
+import editorStyle, { panelButton } from './editor.js'
 import html, { prepareEngine } from './engine-html.js'
 import { Design, pathFor, routeId } from './drive.js'
 import { draftList, keepDrafts } from './drafts.js'
@@ -8,6 +9,7 @@ const base = new URL('./engine/', import.meta.url).href.replaceAll('&', '&amp;')
 // Firefox can preload module and stylesheet URLs against the host route
 // before applying <base> to srcdoc. Give the preload scanner the same URL.
 const srcdoc = html
+  .replace('</head>', () => '<style>' + editorStyle + '</style></head>')
   .replace(/\b(src|href)="\.\/assets\//g, (_, attr) => attr + '="' + base + 'assets/')
   .replace('<head>', '<head><base href="' + base + '">')
 const labels = {
@@ -324,6 +326,7 @@ export default {
           redraw: () => { if (active(s) && !s.closing) s.editor.northstarRedraw() },
           presented() {
             if (!active(s)) return
+            if (!s.translatePanels) s.translatePanels = panelButton(frame.contentDocument, language)
             s.presented = true
             if (s.error === 'failed') s.error = null
             show(s)
@@ -393,6 +396,7 @@ export default {
         languageOfBar(language)
         drafts?.()
         current.setLocale?.(language)
+        current.translatePanels?.(language)
         show(current)
       },
       navigate({ path }) {
