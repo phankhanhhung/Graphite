@@ -73,9 +73,11 @@ export function fileBar(header, { name, status, save, drafts, actions, locale, s
   commands.addEventListener('beforetoggle', event => {
     if (event.newState === 'open') place(commands, menu, true)
   })
+  // Save and export handlers can disable their own button synchronously.
+  // Dismiss on the way in, before the busy state changes which buttons match.
   commands.addEventListener('click', event => {
     if (event.target.closest('button:enabled') && commands.matches(':popover-open')) commands.hidePopover()
-  })
+  }, { capture: true })
   // Use the width actually available inside Home (rail, split view and docks).
   // Switch the same nodes between inline and popover so focus, access checks,
   // local drafts and in-flight actions never depend on a second set of buttons.
