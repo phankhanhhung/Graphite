@@ -1,3 +1,4 @@
+import { fileBar } from './file-bar.js'
 import html, { prepareEngine } from './engine-html.js'
 import { Design, pathFor, routeId } from './drive.js'
 import { draftList, keepDrafts } from './drafts.js'
@@ -52,30 +53,22 @@ const labels = {
 const ui = `<style>
   :host{display:flex;flex:1;min-height:0;min-width:0;color:#f5f6f8;background:#24262b;font:13px system-ui,sans-serif}
   section{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
-  header{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:7px 12px;background:#202226;border-bottom:1px solid #40434a}
-  header svg{width:24px;height:24px}strong{font-size:15px;letter-spacing:-.3px}
-  .name{padding:2px 12px;border-left:1px solid #4c545a;margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:30vw}
-  [role=status]{color:#b6c3d2;font-size:12px;margin-right:auto;padding-right:12px}
-  [data-state=edited],[data-state=waiting],[data-state=stale],[data-state=pending]{color:#ffd399}
-  [data-state=synced],[data-state=local]{color:#96dbbe}
   button{font:inherit;font-weight:500;cursor:pointer;padding:6px 10px;border:1px solid #494e58;border-radius:6px;color:inherit;background:#353941}
   button:hover:enabled{background:#494f5b}button:disabled{opacity:.48;cursor:default}
   button:focus-visible{outline:2px solid #8ac2ff;outline-offset:1px}
-  button[data-action=drafts]{color:#ffd399}
   dialog{background:#252a30;color:inherit;border:1px solid #485059;border-radius:12px;max-width:min(570px,90vw);padding:18px}
   dialog::backdrop{background:#10151a99}
   dialog div{display:flex;gap:10px;align-items:center;padding:12px 0;border-bottom:1px solid #485059}
-  dialog span{flex:1;min-width:120px;overflow-wrap:anywhere}dialog>button{margin-top:12px;float:right}
-  button[data-action=save],.graphics button{color:white;background:#1160cd;border-color:#337cda}
-  button[data-action=save]:hover:enabled,.graphics button:hover:enabled{background:#2975dc}
+  dialog{box-sizing:border-box}dialog div{flex-wrap:wrap}
+  dialog span{flex:1;min-width:min(120px,100%);overflow-wrap:anywhere}dialog>button{margin-top:12px;float:right}
+  .graphics button{color:white;background:#1160cd;border-color:#337cda}
+  .graphics button:hover:enabled{background:#2975dc}
   iframe:not([hidden]){flex:1;display:block;width:100%;border:0;min-height:0;background:#222}
   .graphics{margin:auto;max-width:30rem;padding:24px;text-align:center;line-height:1.6}
   .graphics h2{font-size:18px;margin:0}.graphics p{color:#ced7dc;margin:8px 0 18px}
-  @media(max-width:720px){header{padding:5px 6px;gap:4px}button{padding:5px 8px}.name{max-width:42vw}[role=status]{flex:1 0 100%;order:2}strong{margin-right:auto}}
 </style><section>
 <header>
-  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#76dfc0" d="m2 2 15 4 5 10-6 6-10-5z"/><path stroke="#1c2024" stroke-width="1.6" d="m2 2 10 10m5 10 5-5"/><circle cx="12" cy="12" r="2" fill="#1c2024"/></svg>
-  <strong>Graphite</strong><span class="name"></span><span role="status"></span>
+  <span class="name"></span><span role="status"></span>
   <button hidden data-action="drafts"></button><button data-action="new"></button><button data-action="open"></button><button data-action="copy"></button><button data-action="save"></button>
 </header><div hidden class="graphics"><h2></h2><p></p><button data-action="retry"></button></div><dialog></dialog></section>`
 
@@ -110,6 +103,10 @@ export default {
       button.textContent = t(action)
     }
     const { disk, navigation, signal } = host
+    const languageOfBar = fileBar(shadow.querySelector('header'), {
+      name: title, status, save: buttons.save, drafts: buttons.drafts,
+      actions: [buttons.new, buttons.open, buttons.copy], locale: language, signal,
+    })
     let current
     const active = s => current === s && !signal.aborted && !s.closed
     const dirty = s => s.docs.some(doc => !doc.is_saved && s.touched.has(doc.id))
@@ -393,6 +390,7 @@ export default {
       setLocale(locale) {
         language = locale.startsWith('vi') ? 'vi' : 'en'
         for (const [action, button] of Object.entries(buttons)) button.textContent = t(action)
+        languageOfBar(language)
         drafts?.()
         current.setLocale?.(language)
         show(current)

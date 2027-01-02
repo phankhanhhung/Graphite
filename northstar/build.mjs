@@ -64,7 +64,7 @@ writeFileSync(out + '/engine-html.js', [
   'export const prepareEngine = () => prepareWasm(parts.map(p => new URL("./engine/assets/" + p, import.meta.url).href), ' + size + ', ' + lengths[0] + ');',
 ].join('\n'))
 rmSync(out + '/engine/index.html')
-for (const file of ['app.js', 'drive.js', 'drafts.js', 'presentation.js']) cpSync('northstar/' + file, out + '/' + file)
+for (const file of ['app.js', 'drive.js', 'drafts.js', 'presentation.js', 'file-bar.js']) cpSync('northstar/' + file, out + '/' + file)
 // The text engine reads SFNT bytes. Unpack the complete fonts at build time
 // so the same-origin catalog also works with Vietnamese text and no external API.
 const fonts = out + '/engine/fonts'
